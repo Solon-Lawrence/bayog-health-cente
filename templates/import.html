@@ -48,7 +48,11 @@
     <div style="margin-top:16px; padding:12px; background:#f4f7f6; border-radius:8px; font-size:12px; color:#444;">
       <p style="margin:0 0 6px;"><strong>Required Column Names (First Row):</strong></p>
       <p style="margin:0 0 4px;"><strong>Households:</strong> <code>household_no</code>, <code>head_name</code>, <code>address</code></p>
-      <p style="margin:0;"><strong>Patients:</strong> <code>full_name</code>, <code>birthdate</code>, <code>sex</code>, <code>address</code> <em>(optional: <code>contact</code>, <code>email</code>, <code>priority_group</code>, <code>allergies</code>, <code>household_no</code>)</em></p>
+      <p style="margin:0 0 10px;"><strong>Patients:</strong> <code>full_name</code>, <code>birthdate</code>, <code>sex</code>, <code>address</code> <em>(optional: <code>contact</code>, <code>email</code>, <code>priority_group</code>, <code>allergies</code>, <code>household_no</code>)</em></p>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <a href="/import/template/households" class="btn btn-sm btn-outline">Sample Households CSV</a>
+        <a href="/import/template/patients" class="btn btn-sm btn-outline">Sample Patients CSV</a>
+      </div>
     </div>
   </div>
 
@@ -57,6 +61,7 @@
     <h3 style="margin-top:0;">Export Records (CSV)</h3>
     <p style="font-size:13px; color:#666; margin-top:0;">Download a backup or spreadsheet of your current records:</p>
     <div style="display:flex; flex-direction:column; gap:10px;">
+      <a href="/export/monthly-summary" class="btn btn-blue" style="text-align:center;">Download Monthly Clinical Summary CSV</a>
       <a href="/export/patients" class="btn" style="text-align:center;">Download Patients CSV</a>
       <a href="/export/households" class="btn" style="text-align:center;">Download Households CSV</a>
       <a href="/export/visits" class="btn" style="text-align:center;">Download Clinical Visits CSV</a>

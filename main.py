@@ -47,8 +47,14 @@ from models import (
     DISPOSITIONS,
     PRIORITY_GROUPS,
     CompleteCheckupRequest,
+    HouseholdCreateRequest,
+    NoticeEmailRequest,
+    PatientCreateRequest,
     PatientVerifyRequest,
     PublicResidentRegisterRequest,
+    ScheduleCreateRequest,
+    VisitCreateRequest,
+    is_valid_contact,
     is_valid_email,
     normalize_purok_address,
 )
@@ -56,7 +62,38 @@ from models import (
 load_dotenv(BASE_DIR / ".env")
 
 # ---------- Settings from Environment ----------
-SECRET_KEY = os.getenv("BAYOG_SECRET_KEY", "bayog-health-center-secret-key-2026")
+_WEAK_SECRET_PLACEHOLDERS = {
+    "",
+    "change-this-to-a-long-random-secret-key",
+    "bayog-health-center-secret-key-2026",
+    "bayog-health-center-secret",
+    "secret",
+    "changeme",
+}
+
+
+def _load_or_create_secret_key() -> str:
+    env_key = os.getenv("BAYOG_SECRET_KEY", "").strip()
+    if env_key and env_key.lower() not in _WEAK_SECRET_PLACEHOLDERS and len(env_key) >= 24:
+        return env_key
+    key_file = BASE_DIR / ".secret_key"
+    try:
+        if key_file.exists():
+            stored = key_file.read_text(encoding="utf-8").strip()
+            if len(stored) >= 32:
+                return stored
+        generated = secrets.token_urlsafe(48)
+        key_file.write_text(generated, encoding="utf-8")
+        try:
+            os.chmod(key_file, 0o600)
+        except OSError:
+            pass
+        return generated
+    except OSError:
+        return secrets.token_urlsafe(48)
+
+
+SECRET_KEY = _load_or_create_secret_key()
 GMAIL_SENDER = os.getenv("BAYOG_GMAIL_SENDER", "").strip()
 GMAIL_APP_PASSWORD = os.getenv("BAYOG_GMAIL_APP_PASSWORD", "").strip()
 SEMAPHORE_API_KEY = os.getenv("SEMAPHORE_API_KEY", "").strip()
@@ -75,8 +112,12 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="Barangay Bayog Health Center System",
-    description="Clinical, scheduling, verification, queue, and notice management system for Barangay Bayog Health Center.",
-    version="2.0.0",
+    description=(
+        "Clinical, scheduling, resident verification, check-up queue, and notice management "
+        "API for Barangay Bayog Health Center. Protected endpoints require an active staff "
+        "session or HTTP Basic authentication."
+    ),
+    version="2.1.0",
     lifespan=lifespan,
 )
 
@@ -87,13 +128,8 @@ app.add_middleware(
     https_only=False,
 )
 
-PUBLIC_PATH_PREFIXES = (
+CACHEABLE_STATIC_PREFIXES = (
     "/static",
-    "/login",
-    "/register",
-    "/forgot-password",
-    "/resident-register",
-    "/api/public",
     "/docs",
     "/redoc",
     "/openapi.json",
@@ -101,10 +137,13 @@ PUBLIC_PATH_PREFIXES = (
 
 
 @app.middleware("http")
-async def no_cache_protected_pages(request: Request, call_next):
+async def security_and_cache_headers(request: Request, call_next):
     response = await call_next(request)
     path = request.url.path
-    if not any(path == p or path.startswith(p + "/") for p in PUBLIC_PATH_PREFIXES):
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if not any(path == p or path.startswith(p + "/") for p in CACHEABLE_STATIC_PREFIXES):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
@@ -117,6 +156,16 @@ basic_security = HTTPBasic(auto_error=False)
 
 
 # ---------- Template Filters & Helpers ----------
+def safe_int(v: Any, default: int = 0) -> int:
+    try:
+        s = str(v).strip()
+        if not s:
+            return default
+        return int(s)
+    except (TypeError, ValueError):
+        return default
+
+
 def parse_date_obj(v: Any) -> Optional[date]:
     if v is None or v == "":
         return None
@@ -142,9 +191,11 @@ def parse_time_parts(v: Any) -> Optional[Tuple[int, int]]:
     if isinstance(v, (time, datetime)):
         return v.hour, v.minute
     s = str(v).strip()
-    m = re.match(r"^(\d{1,2}):(\d{2})", s)
+    m = re.match(r"^(\d{1,2}):(\d{2})(?::(\d{2}))?$", s)
     if m:
-        return int(m.group(1)) % 24, int(m.group(2)) % 60
+        h, minute = int(m.group(1)), int(m.group(2))
+        if 0 <= h <= 23 and 0 <= minute <= 59:
+            return h, minute
     return None
 
 
@@ -181,9 +232,18 @@ def calc_age(v: Any) -> Optional[int]:
 
 
 def age_label(v: Any) -> str:
-    age = calc_age(v)
+    bd = parse_date_obj(v)
+    if not bd:
+        return "—"
+    today = date.today()
+    age = calc_age(bd)
     if age is None:
         return "—"
+    if age == 0:
+        months = (today.year - bd.year) * 12 + (today.month - bd.month) - (1 if today.day < bd.day else 0)
+        if months <= 0:
+            return "< 1 mo old"
+        return f"{months} mo{'s' if months != 1 else ''} old"
     return f"{age} yr{'s' if age != 1 else ''} old"
 
 
@@ -261,6 +321,14 @@ def make_password(plain: str) -> str:
     return bcrypt.hashpw(plain.encode(), bcrypt.gensalt()).decode().replace("$2b$", "$2y$")
 
 
+def _count_active_admins() -> int:
+    row = query(
+        "SELECT COUNT(*) AS n FROM users WHERE LOWER(role) = 'admin' AND LOWER(status) = 'active'",
+        one=True,
+    )
+    return int(row["n"]) if row else 0
+
+
 def get_session_user(request: Request) -> Optional[Dict[str, Any]]:
     uid = request.session.get("user_id")
     if not uid:
@@ -322,6 +390,17 @@ def require_api_user(
         detail="Authentication required. Sign in via the web app or provide HTTP Basic credentials.",
         headers={"WWW-Authenticate": "Basic"},
     )
+
+
+def require_api_admin(
+    current_user: Dict[str, Any] = Depends(require_api_user),
+) -> Dict[str, Any]:
+    if (current_user.get("role") or "").strip().lower() != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin role is required for this action.",
+        )
+    return current_user
 
 
 # ---------- Email & SMS Helpers ----------
@@ -407,6 +486,14 @@ def _send_notice_emails_background(schedule_id: int, notice_ids: List[int]) -> N
                 one=True,
             )
             if not row:
+                continue
+
+            if row.get("patient_id") is not None and row.get("verification_status") != "Verified":
+                run(
+                    "UPDATE notices SET email_sent = 0, email_status = 'Failed', "
+                    "email_error = %s WHERE id = %s",
+                    ("Resident is not Verified (email blocked).", nid),
+                )
                 continue
 
             recipient_name = row.get("patient_name") or row.get("head_name") or "Resident"
@@ -593,20 +680,23 @@ def register_post(
         error = "That mobile number is already registered to another account."
         form_data["phone"] = ""
     else:
-        run(
-            "INSERT INTO users (username, password, full_name, email, phone, status, role) "
-            "VALUES (%s, %s, %s, %s, %s, 'Active', 'Staff')",
-            (username, make_password(password), full_name, email, phone),
-        )
-        run(
-            "UPDATE staff_codes SET is_used = 1, used_by = %s WHERE id = %s",
-            (username, code_row["id"]),
-        )
-        return render(
-            request,
-            "login.html",
-            {"success": "Account created! You can now sign in.", "mode": "login"},
-        )
+        try:
+            run(
+                "INSERT INTO users (username, password, full_name, email, phone, status, role) "
+                "VALUES (%s, %s, %s, %s, %s, 'Active', 'Staff')",
+                (username[:50], make_password(password), full_name[:100], email[:100], phone[:20]),
+            )
+            run(
+                "UPDATE staff_codes SET is_used = 1, used_by = %s WHERE id = %s",
+                (username[:50], code_row["id"]),
+            )
+            return render(
+                request,
+                "login.html",
+                {"success": "Account created! You can now sign in.", "mode": "login"},
+            )
+        except Exception:
+            error = "Could not create account (username, email, or mobile may already be in use)."
 
     return render(
         request,
@@ -629,6 +719,14 @@ def forgot_password_post(
     new_password: str = Form(""),
     confirm_password: str = Form(""),
 ):
+    otp_session_keys = (
+        "reset_user_id",
+        "reset_otp",
+        "reset_contact",
+        "reset_otp_expires",
+        "reset_otp_attempts",
+    )
+
     if step == "request":
         contact_clean = contact.strip()
         if not contact_clean:
@@ -638,16 +736,16 @@ def forgot_password_post(
                 {"error": "Please enter your registered email or mobile number.", "mode": "forgot"},
             )
         user = query(
-            "SELECT id, username, email, phone FROM users "
+            "SELECT id, username, email, phone, status FROM users "
             "WHERE LOWER(email) = LOWER(%s) OR phone = %s LIMIT 1",
             (contact_clean, contact_clean),
             one=True,
         )
-        if not user:
+        if not user or (user.get("status") or "").strip().lower() != "active":
             return render(
                 request,
                 "login.html",
-                {"error": "No account found with that email or mobile number.", "mode": "forgot"},
+                {"error": "No active account found with that email or mobile number.", "mode": "forgot"},
             )
 
         otp_code = f"{secrets.randbelow(1000000):06d}"
@@ -690,6 +788,7 @@ def forgot_password_post(
         request.session["reset_otp"] = otp_code
         request.session["reset_contact"] = target
         request.session["reset_otp_expires"] = (datetime.now() + timedelta(minutes=5)).timestamp()
+        request.session["reset_otp_attempts"] = 0
         return render(
             request,
             "login.html",
@@ -708,21 +807,40 @@ def forgot_password_post(
                 {"mode": "forgot", "error": "Session expired. Please request a new OTP."},
             )
         if datetime.now().timestamp() > float(request.session["reset_otp_expires"]):
-            for k in ("reset_user_id", "reset_otp", "reset_contact", "reset_otp_expires"):
+            for k in otp_session_keys:
                 request.session.pop(k, None)
             return render(
                 request,
                 "login.html",
                 {"mode": "forgot", "error": "OTP has expired. Please request a new one."},
             )
-        if otp.strip() != request.session["reset_otp"]:
+        attempts = safe_int(request.session.get("reset_otp_attempts"), 0)
+        if attempts >= 5:
+            for k in otp_session_keys:
+                request.session.pop(k, None)
+            return render(
+                request,
+                "login.html",
+                {"mode": "forgot", "error": "Too many failed OTP attempts. Please request a new OTP."},
+            )
+        if not secrets.compare_digest(otp.strip(), str(request.session["reset_otp"])):
+            attempts += 1
+            request.session["reset_otp_attempts"] = attempts
+            if attempts >= 5:
+                for k in otp_session_keys:
+                    request.session.pop(k, None)
+                return render(
+                    request,
+                    "login.html",
+                    {"mode": "forgot", "error": "Too many failed OTP attempts. Please request a new OTP."},
+                )
             return render(
                 request,
                 "login.html",
                 {
                     "mode": "verify_otp",
                     "contact": request.session.get("reset_contact", ""),
-                    "error": "Invalid OTP code. Please try again.",
+                    "error": f"Invalid OTP code. {5 - attempts} attempt(s) remaining.",
                 },
             )
         if len(new_password) < 8:
@@ -749,7 +867,7 @@ def forgot_password_post(
         run("UPDATE users SET password = %s WHERE id = %s", (make_password(new_password), uid))
         u = query("SELECT username FROM users WHERE id = %s", (uid,), one=True)
         uname = u["username"] if u else "your account"
-        for k in ("reset_user_id", "reset_otp", "reset_contact", "reset_otp_expires"):
+        for k in otp_session_keys:
             request.session.pop(k, None)
         return render(
             request,
@@ -811,9 +929,9 @@ def resident_register_post(
     sex_clean = sex.strip()
     purok_clean = normalize_purok_address(purok)
     pg_clean = priority_group.strip() or "General"
-    allergies_clean = allergies.strip() or None
-    contact_clean = contact.strip() or None
-    email_clean = email.strip() or None
+    allergies_clean = allergies.strip()[:255] or None
+    contact_clean = contact.strip()[:30] or None
+    email_clean = email.strip()[:100] or None
 
     form_data = {
         "full_name": cleaned_name,
@@ -830,20 +948,28 @@ def resident_register_post(
     error = ""
     bd_obj = parse_date_obj(bd_raw)
 
-    if not cleaned_name:
-        error = "Full Name is required."
+    if not cleaned_name or len(cleaned_name) < 2:
+        error = "Full Name is required (at least 2 characters)."
+    elif len(cleaned_name) > 100:
+        error = "Full Name must be 100 characters or fewer."
     elif not bd_obj:
         error = "Please enter a valid Birthdate."
     elif bd_obj > date.today():
         error = "Birthdate cannot be in the future."
+    elif bd_obj < date(1900, 1, 1):
+        error = "Please enter a realistic Birthdate (1900 or later)."
     elif sex_clean not in ("Male", "Female"):
         error = "Please select Sex (Male or Female)."
     elif purok_clean not in PUROK_OPTIONS:
         error = "Please select your Purok (Purok 1 to Purok 10, Brgy. Bayog)."
     elif pg_clean not in PRIORITY_GROUPS:
         error = "Please select a valid Priority Group."
+    elif sex_clean == "Male" and pg_clean == "Pregnant":
+        error = "Priority group 'Pregnant' is only applicable to Female residents."
     elif not contact_clean and not email_clean:
         error = "Please provide at least a Contact Number or an Email Address."
+    elif contact_clean and not is_valid_contact(contact_clean):
+        error = "Contact Number must contain 7 to 15 digits (e.g. 09123456789)."
     elif email_clean and not is_valid_email(email_clean):
         error = "Please enter a valid Email Address (e.g. resident@gmail.com)."
     elif not consent:
@@ -862,38 +988,41 @@ def resident_register_post(
                 f"(Current status: {status_note}). Please contact the Barangay Bayog Health Center if you need assistance."
             )
         else:
-            insert(
-                """
-                INSERT INTO patients
-                (household_id, full_name, birthdate, sex, contact, address, email,
-                 verification_status, priority_group, allergies)
-                VALUES (NULL, %s, %s, %s, %s, %s, %s, 'Pending', %s, %s)
-                """,
-                (
-                    cleaned_name,
-                    bd_obj.isoformat(),
-                    sex_clean,
-                    contact_clean,
-                    purok_clean,
-                    email_clean,
-                    pg_clean,
-                    allergies_clean,
-                ),
-            )
-            return render(
-                request,
-                "resident_register.html",
-                {
-                    "upcoming_schedules": _upcoming_active_schedules(),
-                    "error": "",
-                    "success": (
-                        f"Thank you, {cleaned_name}! Your online registration has been submitted and is now "
-                        "awaiting verification by Barangay Bayog Health Center staff. Once verified, you will be "
-                        "included in health service queues and official announcements."
+            try:
+                insert(
+                    """
+                    INSERT INTO patients
+                    (household_id, full_name, birthdate, sex, contact, address, email,
+                     verification_status, priority_group, allergies)
+                    VALUES (NULL, %s, %s, %s, %s, %s, %s, 'Pending', %s, %s)
+                    """,
+                    (
+                        cleaned_name,
+                        bd_obj.isoformat(),
+                        sex_clean,
+                        contact_clean,
+                        purok_clean,
+                        email_clean,
+                        pg_clean,
+                        allergies_clean,
                     ),
-                    "form_data": {},
-                },
-            )
+                )
+                return render(
+                    request,
+                    "resident_register.html",
+                    {
+                        "upcoming_schedules": _upcoming_active_schedules(),
+                        "error": "",
+                        "success": (
+                            f"Thank you, {cleaned_name}! Your online registration has been submitted and is now "
+                            "awaiting verification by Barangay Bayog Health Center staff. Once verified, you will be "
+                            "included in health service queues and official announcements."
+                        ),
+                        "form_data": {},
+                    },
+                )
+            except Exception:
+                error = "A registration with this name and birthdate already exists."
 
     return render(
         request,
@@ -908,17 +1037,27 @@ def resident_register_post(
 
 
 # ---------- Dashboard ----------
-@app.get("/dashboard", response_class=HTMLResponse, include_in_schema=False)
-def dashboard(request: Request):
-    u, resp = require_html_user(request)
-    if resp:
-        return resp
+def _month_bounds(ref: Optional[date] = None) -> Tuple[str, str]:
+    d = ref or date.today()
+    first = d.replace(day=1)
+    if first.month == 12:
+        next_first = date(first.year + 1, 1, 1)
+    else:
+        next_first = date(first.year, first.month + 1, 1)
+    last = next_first - timedelta(days=1)
+    return first.isoformat(), last.isoformat()
 
+
+def _get_dashboard_stats() -> Dict[str, Any]:
     today = date.today().isoformat()
-    month_prefix = f"{date.today().strftime('%Y-%m')}%"
-    stats = {
+    m_start, m_end = _month_bounds()
+    return {
         "visits_today": query("SELECT COUNT(*) AS n FROM visits WHERE visit_date = %s", (today,), one=True)["n"],
-        "visits_month": query("SELECT COUNT(*) AS n FROM visits WHERE visit_date LIKE %s", (month_prefix,), one=True)["n"],
+        "visits_month": query(
+            "SELECT COUNT(*) AS n FROM visits WHERE visit_date >= %s AND visit_date <= %s",
+            (m_start, m_end),
+            one=True,
+        )["n"],
         "patients": query(
             "SELECT COUNT(*) AS n FROM patients WHERE verification_status = 'Verified'",
             one=True,
@@ -938,6 +1077,70 @@ def dashboard(request: Request):
             one=True,
         )["n"],
     }
+
+
+def _build_automated_summaries() -> Dict[str, Any]:
+    today = date.today()
+    m_start, m_end = _month_bounds(today)
+    cutoff_7d = (today - timedelta(days=6)).isoformat()
+    cutoff_6m = (today.replace(day=1) - timedelta(days=155)).replace(day=1).isoformat()
+
+    rows_6m = query(
+        "SELECT visit_date, COALESCE(disposition, 'Treated & Discharged') AS disposition "
+        "FROM visits WHERE visit_date >= %s ORDER BY visit_date DESC",
+        (cutoff_6m,),
+    )
+
+    daily_map: Dict[str, int] = {}
+    monthly_map: Dict[str, int] = {}
+    month_disp_map: Dict[str, int] = {}
+
+    for r in rows_6m:
+        v_obj = parse_date_obj(r["visit_date"])
+        if not v_obj:
+            continue
+        v_iso = v_obj.isoformat()
+        ym = v_iso[:7]
+        monthly_map[ym] = monthly_map.get(ym, 0) + 1
+        if v_iso >= cutoff_7d:
+            daily_map[v_iso] = daily_map.get(v_iso, 0) + 1
+        if m_start <= v_iso <= m_end:
+            disp = r["disposition"] or "Treated & Discharged"
+            month_disp_map[disp] = month_disp_map.get(disp, 0) + 1
+
+    daily_rows = [
+        {"day": k, "count": daily_map[k]}
+        for k in sorted(daily_map.keys(), reverse=True)
+    ]
+    monthly_rows = [
+        {
+            "month_key": k,
+            "month_label": datetime.strptime(k + "-01", "%Y-%m-%d").strftime("%B %Y"),
+            "count": monthly_map[k],
+        }
+        for k in sorted(monthly_map.keys(), reverse=True)[:6]
+    ]
+    disp_rows = [
+        {"disposition": k, "count": v}
+        for k, v in sorted(month_disp_map.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+    return {
+        "month_name": today.strftime("%B %Y"),
+        "daily": daily_rows,
+        "monthly": monthly_rows,
+        "dispositions": disp_rows,
+    }
+
+
+@app.get("/dashboard", response_class=HTMLResponse, include_in_schema=False)
+def dashboard(request: Request):
+    u, resp = require_html_user(request)
+    if resp:
+        return resp
+
+    today = date.today().isoformat()
+    stats = _get_dashboard_stats()
+    summaries = _build_automated_summaries()
     nxt = query(
         "SELECT id, service, doctor, sched_date, sched_time, place FROM schedules "
         "WHERE status = 'Active' AND sched_date >= %s ORDER BY sched_date, sched_time LIMIT 5",
@@ -951,7 +1154,7 @@ def dashboard(request: Request):
     return render(
         request,
         "dashboard.html",
-        {"s": stats, "nxt": nxt, "recent": recent},
+        {"s": stats, "nxt": nxt, "recent": recent, "summaries": summaries},
         active_page="dashboard",
     )
 
@@ -974,11 +1177,22 @@ def _render_patients_page(
                priority_group, allergies, verification_status, rejection_reason
         FROM patients
         WHERE verification_status = %s
-          AND (full_name LIKE %s OR COALESCE(address, '') LIKE %s OR COALESCE(email, '') LIKE %s)
+          AND (
+            full_name LIKE %s
+            OR COALESCE(address, '') LIKE %s
+            OR COALESCE(email, '') LIKE %s
+            OR COALESCE(contact, '') LIKE %s
+          )
         ORDER BY id DESC
         LIMIT 200
         """,
-        (status_filter, f"%{search_clean}%", f"%{search_clean}%", f"%{search_clean}%"),
+        (
+            status_filter,
+            f"%{search_clean}%",
+            f"%{search_clean}%",
+            f"%{search_clean}%",
+            f"%{search_clean}%",
+        ),
     )
 
     counts = {
@@ -1052,10 +1266,13 @@ def patients_post(
     sex_clean = sex.strip()
     address = normalize_purok_address(purok)
     pg_clean = priority_group.strip() or "General"
-    allergies_clean = allergies.strip() or None
-    contact_clean = contact.strip() or None
-    email_clean = email.strip() or None
-    hid = int(household_id) if household_id.strip().isdigit() else None
+    allergies_clean = allergies.strip()[:255] or None
+    contact_clean = contact.strip()[:30] or None
+    email_clean = email.strip()[:100] or None
+    hid_raw = household_id.strip()
+    hid: Optional[int] = safe_int(hid_raw, 0) if hid_raw else None
+    if hid == 0:
+        hid = None
 
     form_data = {
         "full_name": cleaned_name,
@@ -1070,16 +1287,26 @@ def patients_post(
     }
 
     error = ""
-    if not cleaned_name or not bd_obj or not sex_clean or address not in PUROK_OPTIONS:
+    if not cleaned_name or len(cleaned_name) < 2 or not bd_obj or not sex_clean or address not in PUROK_OPTIONS:
         error = "Please fill in the full name, valid birthdate, sex, and purok."
+    elif len(cleaned_name) > 100:
+        error = "Full name must be 100 characters or fewer."
     elif bd_obj > date.today():
         error = "Birthdate cannot be in the future."
+    elif bd_obj < date(1900, 1, 1):
+        error = "Please enter a realistic birthdate (1900 or later)."
     elif sex_clean not in ("Male", "Female"):
         error = "Please choose Male or Female."
     elif pg_clean not in PRIORITY_GROUPS:
         error = "Invalid priority group selected."
+    elif sex_clean == "Male" and pg_clean == "Pregnant":
+        error = "Priority group 'Pregnant' is only applicable to Female patients."
+    elif contact_clean and not is_valid_contact(contact_clean):
+        error = "Contact number must contain 7 to 15 digits (or leave it blank)."
     elif email_clean and not is_valid_email(email_clean):
         error = "Please enter a valid email address (or leave it blank)."
+    elif hid_raw and (hid is None or not query("SELECT id FROM households WHERE id = %s", (hid,), one=True)):
+        error = "Selected household does not exist."
     else:
         found = query(
             "SELECT full_name, birthdate FROM patients "
@@ -1093,27 +1320,30 @@ def patients_post(
                 f"(born {found['birthdate']}). It was not added again."
             )
         else:
-            insert(
-                """
-                INSERT INTO patients
-                (household_id, full_name, birthdate, sex, contact, address, email,
-                 verification_status, priority_group, allergies)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, 'Verified', %s, %s)
-                """,
-                (
-                    hid,
-                    cleaned_name,
-                    bd_obj.isoformat(),
-                    sex_clean,
-                    contact_clean,
-                    address,
-                    email_clean,
-                    pg_clean,
-                    allergies_clean,
-                ),
-            )
-            flash(request, f"Patient '{cleaned_name}' added and marked as Verified.", "msg")
-            return RedirectResponse("/patients", status_code=303)
+            try:
+                insert(
+                    """
+                    INSERT INTO patients
+                    (household_id, full_name, birthdate, sex, contact, address, email,
+                     verification_status, priority_group, allergies)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, 'Verified', %s, %s)
+                    """,
+                    (
+                        hid,
+                        cleaned_name,
+                        bd_obj.isoformat(),
+                        sex_clean,
+                        contact_clean,
+                        address,
+                        email_clean,
+                        pg_clean,
+                        allergies_clean,
+                    ),
+                )
+                flash(request, f"Patient '{cleaned_name}' added and marked as Verified.", "msg")
+                return RedirectResponse("/patients", status_code=303)
+            except Exception:
+                error = "Could not save patient (duplicate record or invalid reference)."
 
     return _render_patients_page(request, status_filter="Verified", error=error, form_data=form_data)
 
@@ -1123,6 +1353,7 @@ def patient_verify_post(request: Request, pid: int, next_status: str = Form("Pen
     u, resp = require_html_user(request)
     if resp:
         return resp
+    safe_next = next_status if next_status in ("Verified", "Pending", "Rejected") else "Pending"
     p = query("SELECT id, full_name FROM patients WHERE id = %s", (pid,), one=True)
     if not p:
         flash(request, "Patient record not found.", "error")
@@ -1132,7 +1363,7 @@ def patient_verify_post(request: Request, pid: int, next_status: str = Form("Pen
             (pid,),
         )
         flash(request, f"Approved and verified resident: {p['full_name']}.", "msg")
-    return RedirectResponse(f"/patients?status={next_status}", status_code=303)
+    return RedirectResponse(f"/patients?status={safe_next}", status_code=303)
 
 
 @app.post("/patients/{pid}/reject", include_in_schema=False)
@@ -1145,6 +1376,7 @@ def patient_reject_post(
     u, resp = require_html_user(request)
     if resp:
         return resp
+    safe_next = next_status if next_status in ("Verified", "Pending", "Rejected") else "Pending"
     p = query("SELECT id, full_name FROM patients WHERE id = %s", (pid,), one=True)
     if not p:
         flash(request, "Patient record not found.", "error")
@@ -1155,7 +1387,70 @@ def patient_reject_post(
             (reason_clean, pid),
         )
         flash(request, f"Rejected registration for {p['full_name']}.", "msg")
-    return RedirectResponse(f"/patients?status={next_status}", status_code=303)
+    return RedirectResponse(f"/patients?status={safe_next}", status_code=303)
+
+
+def _fetch_patient_with_household(pid: int) -> Optional[Dict[str, Any]]:
+    return query(
+        """
+        SELECT p.*, h.household_no, h.head_name AS household_head
+        FROM patients p
+        LEFT JOIN households h ON h.id = p.household_id
+        WHERE p.id = %s
+        """,
+        (pid,),
+        one=True,
+    )
+
+
+@app.post("/patients/{pid}/update", include_in_schema=False)
+def patient_update_post(
+    request: Request,
+    pid: int,
+    purok: str = Form(""),
+    priority_group: str = Form("General"),
+    allergies: str = Form(""),
+    contact: str = Form(""),
+    email: str = Form(""),
+    household_id: str = Form(""),
+):
+    u, resp = require_html_user(request)
+    if resp:
+        return resp
+    patient = query("SELECT * FROM patients WHERE id = %s", (pid,), one=True)
+    if not patient:
+        flash(request, "Patient record not found.", "error")
+        return RedirectResponse("/patients", status_code=303)
+
+    addr = normalize_purok_address(purok) if purok.strip() else (patient.get("address") or "")
+    pg_clean = priority_group.strip() or "General"
+    allergies_clean = allergies.strip()[:255] or None
+    contact_clean = contact.strip()[:30] or None
+    email_clean = email.strip()[:100] or None
+    hid_raw = household_id.strip()
+    hid: Optional[int] = safe_int(hid_raw, 0) if hid_raw else None
+    if hid == 0:
+        hid = None
+
+    if addr and addr not in PUROK_OPTIONS:
+        flash(request, "Please select a valid Purok (Purok 1 to Purok 10).", "error")
+    elif pg_clean not in PRIORITY_GROUPS:
+        flash(request, "Invalid priority group selected.", "error")
+    elif patient.get("sex") == "Male" and pg_clean == "Pregnant":
+        flash(request, "Priority group 'Pregnant' is only applicable to Female patients.", "error")
+    elif contact_clean and not is_valid_contact(contact_clean):
+        flash(request, "Contact number must contain 7 to 15 digits.", "error")
+    elif email_clean and not is_valid_email(email_clean):
+        flash(request, "Please enter a valid email address.", "error")
+    elif hid_raw and (hid is None or not query("SELECT id FROM households WHERE id = %s", (hid,), one=True)):
+        flash(request, "Selected household does not exist.", "error")
+    else:
+        run(
+            "UPDATE patients SET household_id = %s, address = %s, priority_group = %s, allergies = %s, contact = %s, email = %s WHERE id = %s",
+            (hid, addr or patient.get("address"), pg_clean, allergies_clean, contact_clean, email_clean, pid),
+        )
+        flash(request, "Patient clinical profile updated.", "msg")
+    return RedirectResponse(f"/patients/{pid}", status_code=303)
 
 
 @app.get("/patients/{pid}", response_class=HTMLResponse, include_in_schema=False)
@@ -1163,13 +1458,14 @@ def patient_view_get(request: Request, pid: int):
     u, resp = require_html_user(request)
     if resp:
         return resp
-    patient = query("SELECT * FROM patients WHERE id = %s", (pid,), one=True)
+    patient = _fetch_patient_with_household(pid)
     if not patient:
         return render(
             request,
             "patient_view.html",
-            {"patient": None, "visits": [], "error": "Patient not found."},
+            {"patient": None, "visits": [], "households": [], "error": "Patient not found."},
             active_page="patients",
+            status_code=404,
         )
     visits = query(
         """
@@ -1181,10 +1477,17 @@ def patient_view_get(request: Request, pid: int):
         """,
         (pid,),
     )
+    households = query("SELECT id, household_no, head_name FROM households ORDER BY household_no")
     return render(
         request,
         "patient_view.html",
-        {"patient": patient, "visits": visits, "error": "", "today": date.today().isoformat()},
+        {
+            "patient": patient,
+            "visits": visits,
+            "households": households,
+            "error": "",
+            "today": date.today().isoformat(),
+        },
         active_page="patients",
     )
 
@@ -1207,21 +1510,44 @@ def patient_view_post(
     u, resp = require_html_user(request)
     if resp:
         return resp
-    patient = query("SELECT * FROM patients WHERE id = %s", (pid,), one=True)
+    patient = _fetch_patient_with_household(pid)
     if not patient:
         return render(
             request,
             "patient_view.html",
-            {"patient": None, "visits": [], "error": "Patient not found."},
+            {"patient": None, "visits": [], "households": [], "error": "Patient not found."},
             active_page="patients",
+            status_code=404,
         )
 
     vdate = parse_date_obj(visit_date)
-    reason_clean = reason.strip()
+    reason_clean = reason.strip()[:255]
     disp_clean = disposition.strip() if disposition.strip() in DISPOSITIONS else "Treated & Discharged"
-    fup_obj = parse_date_obj(follow_up_date) if follow_up_date.strip() else None
+    fup_raw = follow_up_date.strip()
+    fup_obj = parse_date_obj(fup_raw) if fup_raw else None
 
+    err = ""
     if not vdate or not reason_clean:
+        err = "Please fill in a valid visit date and reason."
+    elif vdate > date.today():
+        err = "Visit date cannot be in the future."
+    elif fup_raw and not fup_obj:
+        err = "Please enter a valid follow-up date."
+    elif fup_obj and fup_obj < vdate:
+        err = "Follow-up date cannot be earlier than the visit date."
+    else:
+        dup_visit = query(
+            "SELECT id FROM visits WHERE patient_id = %s AND visit_date = %s AND LOWER(reason) = LOWER(%s) LIMIT 1",
+            (pid, vdate.isoformat(), reason_clean),
+            one=True,
+        )
+        if dup_visit:
+            err = (
+                f"Duplicate visit prevented: '{reason_clean}' on {vdate.isoformat()} "
+                "is already recorded for this patient."
+            )
+
+    if err:
         visits = query(
             """
             SELECT id, visit_date, reason, schedule_id, attending_provider,
@@ -1230,13 +1556,15 @@ def patient_view_post(
             """,
             (pid,),
         )
+        households = query("SELECT id, household_no, head_name FROM households ORDER BY household_no")
         return render(
             request,
             "patient_view.html",
             {
                 "patient": patient,
                 "visits": visits,
-                "error": "Please fill in the visit date and reason.",
+                "households": households,
+                "error": err,
                 "today": date.today().isoformat(),
             },
             active_page="patients",
@@ -1253,18 +1581,88 @@ def patient_view_post(
             pid,
             vdate.isoformat(),
             reason_clean,
-            attending_provider.strip() or None,
-            bp.strip() or None,
-            temperature.strip() or None,
-            weight_kg.strip() or None,
-            diagnosis.strip() or None,
-            treatment.strip() or None,
+            attending_provider.strip()[:100] or None,
+            bp.strip()[:20] or None,
+            temperature.strip()[:20] or None,
+            weight_kg.strip()[:20] or None,
+            diagnosis.strip()[:2000] or None,
+            treatment.strip()[:2000] or None,
             disp_clean,
             fup_obj.isoformat() if fup_obj else None,
         ),
     )
     flash(request, "Clinical visit recorded.", "msg")
     return RedirectResponse(f"/patients/{pid}", status_code=303)
+
+
+# ---------- Households ----------
+def _households_with_counts(search: str = "") -> List[Dict[str, Any]]:
+    q_clean = (search or "").strip()
+    return query(
+        """
+        SELECT h.id, h.household_no, h.head_name, h.address,
+               (SELECT COUNT(*) FROM patients p WHERE p.household_id = h.id AND p.verification_status = 'Verified') AS member_count
+        FROM households h
+        WHERE h.household_no LIKE %s OR h.head_name LIKE %s OR h.address LIKE %s
+        ORDER BY h.household_no ASC
+        LIMIT 300
+        """,
+        (f"%{q_clean}%", f"%{q_clean}%", f"%{q_clean}%"),
+    )
+
+
+@app.get("/households", response_class=HTMLResponse, include_in_schema=False)
+def households_get(request: Request, search: str = Query("")):
+    u, resp = require_html_user(request)
+    if resp:
+        return resp
+    rows = _households_with_counts(search)
+    return render(
+        request,
+        "households.html",
+        {"rows": rows, "search": search.strip(), "error": "", "form_data": {}},
+        active_page="households",
+    )
+
+
+@app.post("/households", response_class=HTMLResponse, include_in_schema=False)
+def households_post(
+    request: Request,
+    household_no: str = Form(""),
+    head_name: str = Form(""),
+    purok: str = Form(""),
+):
+    u, resp = require_html_user(request)
+    if resp:
+        return resp
+
+    hno = household_no.strip().upper()[:30]
+    head = clean_name(head_name)[:100]
+    addr = normalize_purok_address(purok)
+    form_data = {"household_no": hno, "head_name": head, "purok": purok}
+
+    error = ""
+    if not hno or len(hno) < 2 or not head or len(head) < 2 or addr not in PUROK_OPTIONS:
+        error = "Please fill in Household Number, Head of Household, and Purok (Purok 1 to Purok 10)."
+    elif query("SELECT id FROM households WHERE LOWER(household_no) = LOWER(%s) LIMIT 1", (hno,), one=True):
+        error = f"Household number '{hno}' is already registered (duplicate prevented)."
+    else:
+        try:
+            insert(
+                "INSERT INTO households (household_no, head_name, address) VALUES (%s, %s, %s)",
+                (hno, head, addr),
+            )
+            flash(request, f"Household {hno} ({head}) added.", "msg")
+            return RedirectResponse("/households", status_code=303)
+        except Exception:
+            error = f"Household number '{hno}' could not be saved (may already exist)."
+
+    return render(
+        request,
+        "households.html",
+        {"rows": _households_with_counts(), "search": "", "error": error, "form_data": form_data},
+        active_page="households",
+    )
 
 
 # ---------- Schedules ----------
@@ -1281,11 +1679,12 @@ def _schedules_with_counts() -> List[Dict[str, Any]]:
 
 
 @app.get("/schedules", response_class=HTMLResponse, include_in_schema=False)
-def schedules_get(request: Request, edit: Optional[int] = Query(None)):
+def schedules_get(request: Request, edit: str = Query("")):
     u, resp = require_html_user(request)
     if resp:
         return resp
-    edit_row = query("SELECT * FROM schedules WHERE id = %s", (edit,), one=True) if edit else None
+    edit_id = safe_int(edit, 0)
+    edit_row = query("SELECT * FROM schedules WHERE id = %s", (edit_id,), one=True) if edit_id > 0 else None
     rows = _schedules_with_counts()
     return render(
         request,
@@ -1309,40 +1708,73 @@ def schedules_post(
     u, resp = require_html_user(request)
     if resp:
         return resp
-    sid = int(id) if id.strip().isdigit() else 0
+    sid = safe_int(id, 0)
 
     if action == "cancel":
-        run("UPDATE schedules SET status = 'Cancelled' WHERE id = %s", (sid,))
-        flash(request, "Schedule cancelled.", "msg")
+        existing = query("SELECT id, status FROM schedules WHERE id = %s", (sid,), one=True)
+        if not existing:
+            flash(request, "Schedule not found.", "error")
+        else:
+            run("UPDATE schedules SET status = 'Cancelled' WHERE id = %s", (sid,))
+            flash(request, "Schedule cancelled.", "msg")
         return RedirectResponse("/schedules", status_code=303)
 
     f = {
-        "service": service.strip(),
-        "doctor": doctor.strip(),
+        "service": service.strip()[:100],
+        "doctor": doctor.strip()[:100],
         "sched_date": sched_date.strip(),
         "sched_time": sched_time.strip(),
-        "place": place.strip(),
+        "place": place.strip()[:150],
     }
+    d_obj = parse_date_obj(f["sched_date"])
+    t_parts = parse_time_parts(f["sched_time"])
+
+    err = ""
     if not all(f.values()):
+        err = "Please fill in all schedule fields."
+    elif not d_obj:
+        err = "Please enter a valid schedule date."
+    elif d_obj < date.today():
+        err = "Schedule date cannot be in the past."
+    elif not t_parts:
+        err = "Please enter a valid schedule time (HH:MM)."
+
+    time_sql = f"{t_parts[0]:02d}:{t_parts[1]:02d}:00" if t_parts else ""
+
+    if not err:
+        dup_sched = query(
+            "SELECT id FROM schedules WHERE status = 'Active' AND LOWER(service) = LOWER(%s) "
+            "AND sched_date = %s AND sched_time = %s AND LOWER(place) = LOWER(%s) AND id != %s LIMIT 1",
+            (f["service"], d_obj.isoformat(), time_sql, f["place"], sid if action == "update" else 0),
+            one=True,
+        )
+        if dup_sched:
+            err = "An active schedule with the exact same service, date, time, and venue already exists."
+
+    if err:
         edit_row = query("SELECT * FROM schedules WHERE id = %s", (sid,), one=True) if action == "update" else None
         return render(
             request,
             "schedules.html",
-            {"error": "Please fill in all the boxes.", "edit": edit_row, "rows": _schedules_with_counts()},
+            {"error": err, "edit": edit_row, "rows": _schedules_with_counts()},
             active_page="schedules",
         )
 
     if action == "update":
+        existing = query("SELECT id FROM schedules WHERE id = %s", (sid,), one=True)
+        if not existing:
+            flash(request, "Schedule not found.", "error")
+            return RedirectResponse("/schedules", status_code=303)
         run(
             "UPDATE schedules SET service=%s, doctor=%s, sched_date=%s, sched_time=%s, place=%s WHERE id=%s",
-            (f["service"], f["doctor"], f["sched_date"], f["sched_time"], f["place"], sid),
+            (f["service"], f["doctor"], d_obj.isoformat(), time_sql, f["place"], sid),
         )
         flash(request, "Schedule updated.", "msg")
     else:
         insert(
             "INSERT INTO schedules (service, doctor, sched_date, sched_time, place, status) "
             "VALUES (%s, %s, %s, %s, %s, 'Active')",
-            (f["service"], f["doctor"], f["sched_date"], f["sched_time"], f["place"]),
+            (f["service"], f["doctor"], d_obj.isoformat(), time_sql, f["place"]),
         )
         flash(request, "Schedule added.", "msg")
     return RedirectResponse("/schedules", status_code=303)
@@ -1399,12 +1831,21 @@ def _complete_attendance_record(
     disposition: str,
     follow_up_date: Optional[str],
 ) -> Tuple[bool, str, Optional[int]]:
+    if schedule.get("status") != "Active":
+        return False, "Cannot complete check-ups for a Cancelled schedule.", None
+
     if att["status"] == "Done" or att.get("visit_id"):
         return False, "Check-up is already marked as Done for this patient (duplicate check-up prevented).", None
 
-    provider = (attending_provider or "").strip() or schedule["doctor"]
+    fup_raw = (follow_up_date or "").strip()
+    fup = parse_date_obj(fup_raw) if fup_raw else None
+    if fup_raw and not fup:
+        return False, "Invalid follow-up date format.", None
+    if fup and fup < date.today():
+        return False, "Follow-up date cannot be in the past.", None
+
+    provider = ((attending_provider or "").strip() or schedule["doctor"])[:100]
     disp = disposition if disposition in DISPOSITIONS else "Treated & Discharged"
-    fup = parse_date_obj(follow_up_date) if follow_up_date else None
 
     visit_id = insert(
         """
@@ -1417,26 +1858,31 @@ def _complete_attendance_record(
             att["patient_id"],
             schedule["id"],
             date.today().isoformat(),
-            schedule["service"],
+            schedule["service"][:255],
             provider,
-            (bp or "").strip() or None,
-            (temperature or "").strip() or None,
-            (weight_kg or "").strip() or None,
-            diagnosis.strip(),
-            (treatment or "").strip() or None,
+            (bp or "").strip()[:20] or None,
+            (temperature or "").strip()[:20] or None,
+            (weight_kg or "").strip()[:20] or None,
+            diagnosis.strip()[:2000],
+            (treatment or "").strip()[:2000] or None,
             disp,
             fup.isoformat() if fup else None,
         ),
     )
 
-    run(
+    updated = run(
         """
         UPDATE schedule_attendance
         SET status = 'Done', completed_at = %s, completed_by = %s, visit_id = %s
-        WHERE id = %s
+        WHERE id = %s AND status != 'Done' AND visit_id IS NULL
         """,
-        (now_str(), completed_by, visit_id, att["id"]),
+        (now_str(), completed_by[:100], visit_id, att["id"]),
     )
+    if updated == 0:
+        # Guard against concurrent double-click completion by rolling back the duplicate visit
+        run("DELETE FROM visits WHERE id = %s", (visit_id,))
+        return False, "Check-up was already marked as Done for this patient (duplicate prevented).", None
+
     return True, "Check-up completed and automatically logged to Visit History.", visit_id
 
 
@@ -1479,6 +1925,9 @@ def schedule_queue_add_purok(request: Request, sid: int, purok: str = Form("ALL"
     if not schedule:
         flash(request, "Schedule not found.", "error")
         return RedirectResponse("/schedules", status_code=303)
+    if schedule["status"] != "Active":
+        flash(request, "Cannot add patients to a Cancelled schedule.", "error")
+        return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
     purok_clean = purok.strip()
     if purok_clean == "ALL" or not purok_clean:
@@ -1530,11 +1979,19 @@ def schedule_queue_add_patient(request: Request, sid: int, patient_id: str = For
     u, resp = require_html_user(request)
     if resp:
         return resp
-    if not patient_id.strip().isdigit():
+    schedule = query("SELECT id, status FROM schedules WHERE id = %s", (sid,), one=True)
+    if not schedule:
+        flash(request, "Schedule not found.", "error")
+        return RedirectResponse("/schedules", status_code=303)
+    if schedule["status"] != "Active":
+        flash(request, "Cannot add walk-in patients to a Cancelled schedule.", "error")
+        return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
+
+    pid = safe_int(patient_id, 0)
+    if pid <= 0:
         flash(request, "Please select a verified patient to add.", "error")
         return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
-    pid = int(patient_id.strip())
     patient = query(
         "SELECT id, full_name, verification_status FROM patients WHERE id = %s",
         (pid,),
@@ -1568,6 +2025,14 @@ def schedule_queue_checkin(request: Request, sid: int, att_id: int):
     u, resp = require_html_user(request)
     if resp:
         return resp
+    schedule = query("SELECT id, status FROM schedules WHERE id = %s", (sid,), one=True)
+    if not schedule:
+        flash(request, "Schedule not found.", "error")
+        return RedirectResponse("/schedules", status_code=303)
+    if schedule["status"] != "Active":
+        flash(request, "Cannot check in patients on a Cancelled schedule.", "error")
+        return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
+
     att = query(
         "SELECT id, status FROM schedule_attendance WHERE id = %s AND schedule_id = %s",
         (att_id, sid),
@@ -1591,6 +2056,14 @@ def schedule_queue_noshow(request: Request, sid: int, att_id: int):
     u, resp = require_html_user(request)
     if resp:
         return resp
+    schedule = query("SELECT id, status FROM schedules WHERE id = %s", (sid,), one=True)
+    if not schedule:
+        flash(request, "Schedule not found.", "error")
+        return RedirectResponse("/schedules", status_code=303)
+    if schedule["status"] != "Active":
+        flash(request, "Cannot update attendance on a Cancelled schedule.", "error")
+        return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
+
     att = query(
         "SELECT id, status FROM schedule_attendance WHERE id = %s AND schedule_id = %s",
         (att_id, sid),
@@ -1625,13 +2098,17 @@ def schedule_queue_complete(
         return resp
 
     schedule = query("SELECT * FROM schedules WHERE id = %s", (sid,), one=True)
+    if not schedule:
+        flash(request, "Schedule not found.", "error")
+        return RedirectResponse("/schedules", status_code=303)
+
     att = query(
         "SELECT * FROM schedule_attendance WHERE id = %s AND schedule_id = %s",
         (att_id, sid),
         one=True,
     )
-    if not schedule or not att:
-        flash(request, "Schedule or queue entry not found.", "error")
+    if not att:
+        flash(request, "Queue entry not found.", "error")
         return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
     if not diagnosis.strip():
@@ -1779,7 +2256,7 @@ def _notices_redirect_url(sid: int, purok: str = "", priority_group: str = "") -
 @app.get("/notices", response_class=HTMLResponse, include_in_schema=False)
 def notices_get(
     request: Request,
-    schedule: int = Query(0),
+    schedule: str = Query(""),
     purok: str = Query(""),
     priority_group: str = Query(""),
 ):
@@ -1787,9 +2264,10 @@ def notices_get(
     if resp:
         return resp
 
-    sched = query("SELECT * FROM schedules WHERE id = %s", (schedule,), one=True) if schedule else None
+    sid = safe_int(schedule, 0)
+    sched = query("SELECT * FROM schedules WHERE id = %s", (sid,), one=True) if sid > 0 else None
     all_schedules = query("SELECT id, service, sched_date, status FROM schedules ORDER BY sched_date DESC")
-    rows = _fetch_filtered_notices(schedule, purok, priority_group) if sched else []
+    rows = _fetch_filtered_notices(sid, purok, priority_group) if sched else []
     received = sum(1 for r in rows if r["received"])
     sent_count = sum(1 for r in rows if r["email_status"] == "Sent")
     failed_count = sum(1 for r in rows if r["email_status"] == "Failed")
@@ -1799,7 +2277,7 @@ def notices_get(
         "notices.html",
         {
             "error": "",
-            "sid": schedule,
+            "sid": sid if sched else 0,
             "schedule": sched,
             "all_schedules": all_schedules,
             "rows": rows,
@@ -1818,8 +2296,8 @@ def notices_get(
 def notices_post(
     request: Request,
     action: str = Form(""),
-    schedule_id: int = Form(0),
-    notice_id: int = Form(0),
+    schedule_id: str = Form("0"),
+    notice_id: str = Form("0"),
     purok: str = Form(""),
     priority_group: str = Form(""),
 ):
@@ -1827,11 +2305,13 @@ def notices_post(
     if resp:
         return resp
 
-    sched = query("SELECT * FROM schedules WHERE id = %s", (schedule_id,), one=True)
+    sid = safe_int(schedule_id, 0)
+    nid = safe_int(notice_id, 0)
+    sched = query("SELECT * FROM schedules WHERE id = %s", (sid,), one=True) if sid > 0 else None
     if action == "prepare":
         if not sched or sched["status"] != "Active":
             flash(request, "Please choose an Active schedule.", "error")
-            return RedirectResponse(_notices_redirect_url(schedule_id, purok, priority_group), status_code=303)
+            return RedirectResponse(_notices_redirect_url(sid, purok, priority_group) if sid > 0 else "/notices", status_code=303)
 
         # 1. Add notices for all Verified patients not yet present on this schedule
         verified_patients = query(
@@ -1841,14 +2321,14 @@ def notices_post(
             r["patient_id"]
             for r in query(
                 "SELECT patient_id FROM notices WHERE schedule_id = %s AND patient_id IS NOT NULL",
-                (schedule_id,),
+                (sid,),
             )
         }
         existing_hids = {
             r["household_id"]
             for r in query(
                 "SELECT household_id FROM notices WHERE schedule_id = %s AND household_id IS NOT NULL",
-                (schedule_id,),
+                (sid,),
             )
         }
         added = 0
@@ -1857,98 +2337,130 @@ def notices_post(
                 continue
             # Avoid violating UNIQUE(schedule_id, household_id) if that household already has a notice
             hid_to_use = p["household_id"] if (p["household_id"] and p["household_id"] not in existing_hids) else None
-            insert(
-                "INSERT INTO notices (schedule_id, household_id, patient_id) VALUES (%s, %s, %s)",
-                (schedule_id, hid_to_use, p["id"]),
+            rc = run(
+                insert_ignore_sql(
+                    "notices (schedule_id, household_id, patient_id)",
+                    "VALUES (%s, %s, %s)",
+                ),
+                (sid, hid_to_use, p["id"]),
             )
-            if hid_to_use:
-                existing_hids.add(hid_to_use)
-            added += 1
+            if rc:
+                if hid_to_use:
+                    existing_hids.add(hid_to_use)
+                existing_pids.add(p["id"])
+                added += 1
 
         # 2. Keep legacy household notices intact / ensure any unlinked households also have notices
         households = query("SELECT id FROM households")
         for h in households:
             if h["id"] not in existing_hids:
-                run(
+                rc = run(
                     insert_ignore_sql(
                         "notices (schedule_id, household_id)", "VALUES (%s, %s)"
                     ),
-                    (schedule_id, h["id"]),
+                    (sid, h["id"]),
                 )
-                existing_hids.add(h["id"])
-                added += 1
+                if rc:
+                    existing_hids.add(h["id"])
+                    added += 1
 
         flash(
             request,
             f"Notices prepared for verified residents & households ({added} new notice(s) added).",
             "msg",
         )
-        return RedirectResponse(_notices_redirect_url(schedule_id, purok, priority_group), status_code=303)
+        return RedirectResponse(_notices_redirect_url(sid, purok, priority_group), status_code=303)
 
     elif action == "toggle":
-        run(
-            "UPDATE notices SET received = 1 - received WHERE id = %s AND schedule_id = %s",
-            (notice_id, schedule_id),
-        )
-        return RedirectResponse(_notices_redirect_url(schedule_id, purok, priority_group), status_code=303)
+        if sid > 0 and nid > 0:
+            run(
+                "UPDATE notices SET received = 1 - received WHERE id = %s AND schedule_id = %s",
+                (nid, sid),
+            )
+        return RedirectResponse(_notices_redirect_url(sid, purok, priority_group) if sid > 0 else "/notices", status_code=303)
 
-    return RedirectResponse(_notices_redirect_url(schedule_id, purok, priority_group), status_code=303)
+    return RedirectResponse(_notices_redirect_url(sid, purok, priority_group) if sid > 0 else "/notices", status_code=303)
+
+
+def _mark_notices_queued(schedule_id: int, notice_ids: List[int]) -> None:
+    for nid in notice_ids:
+        run(
+            "UPDATE notices SET email_status = 'Queued', email_error = NULL "
+            "WHERE id = %s AND schedule_id = %s",
+            (nid, schedule_id),
+        )
 
 
 @app.post("/notices/email-selected", include_in_schema=False)
 def notices_email_selected(
     request: Request,
     background_tasks: BackgroundTasks,
-    schedule_id: int = Form(0),
-    notice_ids: List[int] = Form(default=[]),
+    schedule_id: str = Form("0"),
+    notice_ids: List[str] = Form(default=[]),
     purok: str = Form(""),
     priority_group: str = Form(""),
 ):
     u, resp = require_html_user(request)
     if resp:
         return resp
-    if not schedule_id or not notice_ids:
+    sid = safe_int(schedule_id, 0)
+    parsed_ids = [safe_int(x, 0) for x in notice_ids]
+    unique_ids = list(dict.fromkeys(x for x in parsed_ids if x > 0))
+    sched = query("SELECT id, status FROM schedules WHERE id = %s", (sid,), one=True) if sid > 0 else None
+    if not sched:
+        flash(request, "Please select a valid schedule first.", "error")
+        return RedirectResponse("/notices", status_code=303)
+    if sched["status"] != "Active":
+        flash(request, "Cannot send emails for a Cancelled schedule.", "error")
+        return RedirectResponse(_notices_redirect_url(sid, purok, priority_group), status_code=303)
+    if not unique_ids:
         flash(request, "Please select at least one notice to email.", "error")
-        return RedirectResponse(_notices_redirect_url(schedule_id, purok, priority_group), status_code=303)
+        return RedirectResponse(_notices_redirect_url(sid, purok, priority_group), status_code=303)
 
-    unique_ids = list(dict.fromkeys(notice_ids))
-    background_tasks.add_task(_send_notice_emails_background, schedule_id, unique_ids)
+    _mark_notices_queued(sid, unique_ids)
+    background_tasks.add_task(_send_notice_emails_background, sid, unique_ids)
     flash(
         request,
-        f"Queued {len(unique_ids)} notice email(s) for delivery. Refresh in a few seconds to view delivery status.",
+        f"Queued {len(unique_ids)} notice email(s) for background delivery. Refresh in a few seconds to view Sent/Failed status.",
         "msg",
     )
-    return RedirectResponse(_notices_redirect_url(schedule_id, purok, priority_group), status_code=303)
+    return RedirectResponse(_notices_redirect_url(sid, purok, priority_group), status_code=303)
 
 
 @app.post("/notices/email-unsent", include_in_schema=False)
 def notices_email_unsent(
     request: Request,
     background_tasks: BackgroundTasks,
-    schedule_id: int = Form(0),
+    schedule_id: str = Form("0"),
     purok: str = Form(""),
     priority_group: str = Form(""),
 ):
     u, resp = require_html_user(request)
     if resp:
         return resp
-    if not schedule_id:
+    sid = safe_int(schedule_id, 0)
+    sched = query("SELECT id, status FROM schedules WHERE id = %s", (sid,), one=True) if sid > 0 else None
+    if not sched:
         flash(request, "Please select a schedule first.", "error")
         return RedirectResponse("/notices", status_code=303)
+    if sched["status"] != "Active":
+        flash(request, "Cannot send emails for a Cancelled schedule.", "error")
+        return RedirectResponse(_notices_redirect_url(sid, purok, priority_group), status_code=303)
 
-    filtered = _fetch_filtered_notices(schedule_id, purok, priority_group)
+    filtered = _fetch_filtered_notices(sid, purok, priority_group)
     unsent_ids = [r["id"] for r in filtered if r["email_status"] != "Sent"]
     if not unsent_ids:
         flash(request, "All notices in the current filter have already been sent.", "msg")
-        return RedirectResponse(_notices_redirect_url(schedule_id, purok, priority_group), status_code=303)
+        return RedirectResponse(_notices_redirect_url(sid, purok, priority_group), status_code=303)
 
-    background_tasks.add_task(_send_notice_emails_background, schedule_id, unsent_ids)
+    _mark_notices_queued(sid, unsent_ids)
+    background_tasks.add_task(_send_notice_emails_background, sid, unsent_ids)
     flash(
         request,
-        f"Queued {len(unsent_ids)} unsent notice email(s) for delivery. Refresh in a few seconds to view delivery status.",
+        f"Queued {len(unsent_ids)} unsent notice email(s) for background delivery. Refresh in a few seconds to view Sent/Failed status.",
         "msg",
     )
-    return RedirectResponse(_notices_redirect_url(schedule_id, purok, priority_group), status_code=303)
+    return RedirectResponse(_notices_redirect_url(sid, purok, priority_group), status_code=303)
 
 
 @app.get("/notices/print/{sid}", response_class=HTMLResponse, include_in_schema=False)
@@ -1963,7 +2475,14 @@ def notice_print(
     if resp:
         return resp
     schedule = query("SELECT * FROM schedules WHERE id = %s", (sid,), one=True)
-    rows = _fetch_filtered_notices(sid, purok, priority_group) if schedule else []
+    if not schedule:
+        return render(
+            request,
+            "notice_print.html",
+            {"schedule": None, "rows": [], "sid": sid},
+            status_code=404,
+        )
+    rows = _fetch_filtered_notices(sid, purok, priority_group)
 
     if ids.strip():
         selected_set = {int(x) for x in ids.split(",") if x.strip().isdigit()}
@@ -1979,39 +2498,61 @@ def notice_print(
 
 # ---------- Import / Export ----------
 def read_csv_file(data: bytes) -> List[List[str]]:
+    if b"\x00" in data:
+        raise ValueError("Binary / NUL bytes detected in CSV upload.")
     text = data.decode("utf-8-sig", errors="replace")
     return [[c.strip() for c in r] for r in csv.reader(io.StringIO(text))]
 
 
 def read_xlsx_file(data: bytes) -> List[List[str]]:
-    ws = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True).worksheets[0]
-    rows = []
-    for r in ws.iter_rows(values_only=True):
-        out = []
-        for v in r:
-            if v is None:
-                out.append("")
-            elif hasattr(v, "strftime"):
-                out.append(v.strftime("%Y-%m-%d"))
-            elif isinstance(v, float) and v.is_integer():
-                out.append(str(int(v)))
-            else:
-                out.append(str(v).strip())
-        rows.append(out)
-    return rows
+    wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    try:
+        if not wb.worksheets:
+            return []
+        ws = wb.worksheets[0]
+        rows = []
+        for r in ws.iter_rows(values_only=True):
+            out = []
+            for v in r:
+                if v is None:
+                    out.append("")
+                elif hasattr(v, "strftime"):
+                    out.append(v.strftime("%Y-%m-%d"))
+                elif isinstance(v, float) and v.is_integer():
+                    out.append(str(int(v)))
+                else:
+                    out.append(str(v).strip())
+            rows.append(out)
+        return rows
+    finally:
+        wb.close()
 
 
 def normalize_date(v: str) -> str:
     v = v.strip()
     if not v:
         return ""
-    if v.replace(".", "", 1).isdigit() and float(v) > 20000:
-        return (datetime(1899, 12, 30) + timedelta(days=int(float(v)))).strftime("%Y-%m-%d")
+    if v.replace(".", "", 1).isdigit():
+        try:
+            serial = float(v)
+            if 1 <= serial <= 60000:
+                return (datetime(1899, 12, 30) + timedelta(days=int(serial))).strftime("%Y-%m-%d")
+        except (ValueError, OverflowError):
+            return ""
     for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%Y/%m/%d", "%m-%d-%Y", "%B %d, %Y", "%b %d, %Y", "%d %B %Y"):
         try:
             return datetime.strptime(v, fmt).strftime("%Y-%m-%d")
         except ValueError:
             pass
+    return ""
+
+
+def _normalize_import_sex(raw: str) -> str:
+    val = (raw or "").strip().lower()
+    if val in ("m", "male"):
+        return "Male"
+    if val in ("f", "female"):
+        return "Female"
     return ""
 
 
@@ -2077,7 +2618,9 @@ async def import_post(
             for i, row in enumerate(rows[1:], start=2):
                 try:
                     if kind == "households":
-                        no, head, addr = get_col(row, "household_no"), get_col(row, "head_name"), get_col(row, "address")
+                        no = get_col(row, "household_no")[:30]
+                        head = get_col(row, "head_name")[:100]
+                        addr = normalize_purok_address(get_col(row, "address"))[:150]
                         if not (no or head or addr):
                             continue
                         if not (no and head and addr):
@@ -2094,27 +2637,39 @@ async def import_post(
                         )
                         imported += 1
                     else:
-                        name = get_col(row, "full_name")
+                        name = get_col(row, "full_name")[:100]
                         bd_raw = get_col(row, "birthdate")
-                        sex = get_col(row, "sex").capitalize()
-                        contact = get_col(row, "contact") or None
-                        addr = normalize_purok_address(get_col(row, "address"))
+                        sex = _normalize_import_sex(get_col(row, "sex"))
+                        contact = get_col(row, "contact")[:30] or None
+                        addr = normalize_purok_address(get_col(row, "address"))[:150]
                         hno = get_col(row, "household_no")
-                        email_val = get_col(row, "email") or None
+                        email_raw = get_col(row, "email")[:100]
+                        email_val = email_raw or None
                         pg_val = get_col(row, "priority_group") or "General"
                         if pg_val not in PRIORITY_GROUPS:
                             pg_val = "General"
-                        allergies_val = get_col(row, "allergies") or None
+                        allergies_val = get_col(row, "allergies")[:255] or None
 
                         if not (name or bd_raw or sex or addr or contact):
                             continue
                         bd = normalize_date(bd_raw)
                         bd_obj = parse_date_obj(bd)
-                        if not name or not bd_obj or bd_obj > date.today() or sex not in ("Male", "Female") or not addr:
+                        if (
+                            not name
+                            or not bd_obj
+                            or bd_obj > date.today()
+                            or bd_obj < date(1900, 1, 1)
+                            or sex not in ("Male", "Female")
+                            or not addr
+                        ):
                             incomplete += 1
                             problems.append(f"Row {i}: incomplete or invalid (needs name, valid past birthdate, Male/Female, and address).")
                             continue
+                        if sex == "Male" and pg_val == "Pregnant":
+                            pg_val = "General"
+                            problems.append(f"Row {i}: '{name}' had Pregnant priority group with Male sex (reset to General).")
                         if email_val and not is_valid_email(email_val):
+                            problems.append(f"Row {i}: invalid email '{email_val}' was cleared (patient still imported).")
                             email_val = None
                         hid = None
                         if hno:
@@ -2156,11 +2711,81 @@ def _csv_safe(v: Any) -> str:
     return "'" + s if s and s[0] in "=+-@\t\r" else s
 
 
+@app.get("/import/template/{kind}", include_in_schema=False)
+def import_template_csv(request: Request, kind: str):
+    u, resp = require_html_user(request)
+    if resp:
+        return resp
+    if kind == "households":
+        rows = [
+            ["household_no", "head_name", "address"],
+            ["H-101", "Dela Cruz, Roberto", "Purok 1, Brgy. Bayog"],
+            ["H-102", "Villanueva, Clara", "Purok 4, Brgy. Bayog"],
+        ]
+    elif kind == "patients":
+        rows = [
+            ["full_name", "birthdate", "sex", "address", "contact", "email", "priority_group", "allergies", "household_no"],
+            ["Dela Cruz, Roberto", "1960-04-15", "Male", "Purok 1, Brgy. Bayog", "09171234567", "roberto@gmail.com", "Senior Citizen", "None", ""],
+            ["Villanueva, Clara", "1994-09-22", "Female", "Purok 4, Brgy. Bayog", "09187654321", "clara@gmail.com", "Pregnant", "Penicillin", ""],
+        ]
+    else:
+        return Response("Unknown template type.", status_code=400)
+    out = io.StringIO()
+    w = csv.writer(out)
+    for row in rows:
+        w.writerow(row)
+    return Response(
+        "\ufeff" + out.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="sample_{kind}_template.csv"'},
+    )
+
+
 @app.get("/export/{kind}", include_in_schema=False)
 def export_csv(request: Request, kind: str):
     u, resp = require_html_user(request)
     if resp:
         return resp
+    if kind == "monthly-summary":
+        today = date.today()
+        m_start, m_end = _month_bounds(today)
+        out = io.StringIO()
+        w = csv.writer(out)
+        w.writerow(["Barangay Bayog Health Center - Automated Monthly Clinical Summary"])
+        w.writerow(["Period", f"{m_start} to {m_end}", "Generated", now_str()])
+        w.writerow([])
+        w.writerow(["Metric", "Count"])
+        stats = _get_dashboard_stats()
+        w.writerow(["Visits Today", stats["visits_today"]])
+        w.writerow(["Visits This Month", stats["visits_month"]])
+        w.writerow(["Verified Patients", stats["patients"]])
+        w.writerow(["Pending Online Registrations", stats["pending_verifications"]])
+        w.writerow(["Completed Scheduled Check-Ups (Done)", stats["completed_checkups"]])
+        w.writerow(["Registered Households", stats["households"]])
+        w.writerow(["Upcoming Active Services", stats["upcoming"]])
+        w.writerow([])
+        w.writerow(["Monthly Visits by Disposition", "Count"])
+        disp_rows = query(
+            "SELECT COALESCE(disposition, 'Treated & Discharged') AS disp, COUNT(*) AS n "
+            "FROM visits WHERE visit_date >= %s AND visit_date <= %s GROUP BY disp ORDER BY n DESC",
+            (m_start, m_end),
+        )
+        for dr in disp_rows:
+            w.writerow([_csv_safe(dr["disp"]), dr["n"]])
+        w.writerow([])
+        w.writerow(["Verified Patients by Priority Group", "Count"])
+        pg_rows = query(
+            "SELECT COALESCE(priority_group, 'General') AS pg, COUNT(*) AS n "
+            "FROM patients WHERE verification_status = 'Verified' GROUP BY pg ORDER BY n DESC"
+        )
+        for pr in pg_rows:
+            w.writerow([_csv_safe(pr["pg"]), pr["n"]])
+        return Response(
+            "\ufeff" + out.getvalue(),
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="monthly_summary_{today.strftime("%Y-%m")}.csv"'},
+        )
+
     sets = {
         "patients": (
             [
@@ -2302,36 +2927,75 @@ def manage_staff_get(request: Request, q: str = Query("")):
 def manage_staff_post(
     request: Request,
     action: str = Form(""),
-    user_id: int = Form(0),
+    user_id: str = Form("0"),
 ):
     u, resp = require_html_admin(request)
     if resp:
         return resp
 
+    uid = safe_int(user_id, 0)
     if action == "generate_code":
         new_code = "BYG-" + secrets.token_hex(3).upper()
         insert("INSERT INTO staff_codes (code) VALUES (%s)", (new_code,))
         flash(request, f"New one-time Staff Code generated: {new_code}", "msg")
-    elif user_id == u["id"] and action in ("deactivate", "delete"):
+        return RedirectResponse("/admin/staff", status_code=303)
+
+    target = query("SELECT id, full_name, role, status FROM users WHERE id = %s", (uid,), one=True) if uid > 0 else None
+    if not target:
+        flash(request, "Target staff account not found.", "error")
+        return RedirectResponse("/admin/staff", status_code=303)
+
+    is_target_admin = (target.get("role") or "").strip().lower() == "admin"
+    is_target_active = (target.get("status") or "").strip().lower() == "active"
+
+    if uid == u["id"] and action in ("deactivate", "delete"):
         flash(request, "You cannot deactivate or delete your own Admin account.", "error")
     elif action == "deactivate":
-        run(
-            "UPDATE users SET status = 'Inactive', archived_at = %s WHERE id = %s",
-            (now_str(), user_id),
-        )
-        flash(request, "Staff account moved to Deactivated Archive.", "msg")
+        if is_target_admin and is_target_active and _count_active_admins() <= 1:
+            flash(request, "Cannot deactivate the last active Admin account.", "error")
+        else:
+            run(
+                "UPDATE users SET status = 'Inactive', archived_at = %s WHERE id = %s",
+                (now_str(), uid),
+            )
+            flash(request, f"Staff account '{target['full_name']}' moved to Deactivated Archive.", "msg")
     elif action == "reactivate":
-        run("UPDATE users SET status = 'Active', archived_at = NULL WHERE id = %s", (user_id,))
-        flash(request, "Staff account reactivated! They can now sign in again.", "msg")
+        run("UPDATE users SET status = 'Active', archived_at = NULL WHERE id = %s", (uid,))
+        flash(request, f"Staff account '{target['full_name']}' reactivated! They can now sign in again.", "msg")
     elif action == "delete":
-        run("DELETE FROM users WHERE id = %s AND LOWER(status) != 'active'", (user_id,))
-        flash(request, "Archived staff account permanently deleted.", "msg")
+        if is_target_active:
+            flash(request, "Active accounts must be deactivated before permanent deletion.", "error")
+        elif is_target_admin and _count_active_admins() <= 1:
+            flash(request, "Cannot delete the last Admin account.", "error")
+        else:
+            run("DELETE FROM users WHERE id = %s AND LOWER(status) != 'active'", (uid,))
+            flash(request, f"Archived staff account '{target['full_name']}' permanently deleted.", "msg")
     return RedirectResponse("/admin/staff", status_code=303)
 
 
 # ==============================================================================
 # Swagger UI (/docs) JSON API Endpoints
 # ==============================================================================
+@app.get(
+    "/api/public/schedules",
+    tags=["Public Registration"],
+    summary="List upcoming active community health services",
+)
+def api_public_schedules():
+    rows = _upcoming_active_schedules()
+    return [
+        {
+            "id": r["id"],
+            "service": r["service"],
+            "doctor": r["doctor"],
+            "sched_date": str(r["sched_date"]),
+            "sched_time": t12(r["sched_time"]),
+            "place": r["place"],
+        }
+        for r in rows
+    ]
+
+
 @app.post(
     "/api/public/register",
     status_code=status.HTTP_201_CREATED,
@@ -2380,6 +3044,243 @@ def api_public_register(payload: PublicResidentRegisterRequest):
     }
 
 
+@app.get(
+    "/api/dashboard/summary",
+    tags=["Dashboard"],
+    summary="Get live health center summary statistics and automated daily/monthly summaries",
+)
+def api_dashboard_summary(
+    _current_user: Dict[str, Any] = Depends(require_api_user),
+):
+    return {
+        "date": date.today().isoformat(),
+        "stats": _get_dashboard_stats(),
+        "summaries": _build_automated_summaries(),
+    }
+
+
+@app.get(
+    "/api/households",
+    tags=["Households"],
+    summary="List registered barangay households with verified member counts",
+)
+def api_list_households(
+    search: str = Query(default="", description="Search by household_no, head_name, or purok"),
+    _current_user: Dict[str, Any] = Depends(require_api_user),
+):
+    rows = _households_with_counts(search)
+    return [
+        {
+            "id": r["id"],
+            "household_no": r["household_no"],
+            "head_name": r["head_name"],
+            "address": r["address"],
+            "member_count": int(r["member_count"] or 0),
+        }
+        for r in rows
+    ]
+
+
+@app.post(
+    "/api/households",
+    status_code=status.HTTP_201_CREATED,
+    tags=["Households"],
+    summary="Register a new barangay household (prevents duplicate household_no)",
+)
+def api_create_household(
+    payload: HouseholdCreateRequest,
+    _current_user: Dict[str, Any] = Depends(require_api_user),
+):
+    dup = query(
+        "SELECT id FROM households WHERE LOWER(household_no) = LOWER(%s) LIMIT 1",
+        (payload.household_no,),
+        one=True,
+    )
+    if dup:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Household number '{payload.household_no}' is already registered.",
+        )
+    hid = insert(
+        "INSERT INTO households (household_no, head_name, address) VALUES (%s, %s, %s)",
+        (payload.household_no, payload.head_name, payload.purok),
+    )
+    return {
+        "id": hid,
+        "household_no": payload.household_no,
+        "head_name": payload.head_name,
+        "address": payload.purok,
+    }
+
+
+@app.get(
+    "/api/patients",
+    tags=["Patients"],
+    summary="List patients filtered by verification status and search query",
+)
+def api_list_patients(
+    verification_status: Optional[str] = Query(default=None, description="Verified, Pending, or Rejected"),
+    search: str = Query(default="", description="Search by name, purok, or email"),
+    _current_user: Dict[str, Any] = Depends(require_api_user),
+):
+    search_clean = search.strip()
+    if verification_status and verification_status in ("Verified", "Pending", "Rejected"):
+        rows = query(
+            """
+            SELECT id, household_id, full_name, birthdate, sex, contact, email, address,
+                   priority_group, allergies, verification_status, rejection_reason
+            FROM patients
+            WHERE verification_status = %s
+              AND (full_name LIKE %s OR COALESCE(address, '') LIKE %s OR COALESCE(email, '') LIKE %s)
+            ORDER BY id DESC
+            LIMIT 200
+            """,
+            (verification_status, f"%{search_clean}%", f"%{search_clean}%", f"%{search_clean}%"),
+        )
+    else:
+        rows = query(
+            """
+            SELECT id, household_id, full_name, birthdate, sex, contact, email, address,
+                   priority_group, allergies, verification_status, rejection_reason
+            FROM patients
+            WHERE full_name LIKE %s OR COALESCE(address, '') LIKE %s OR COALESCE(email, '') LIKE %s
+            ORDER BY id DESC
+            LIMIT 200
+            """,
+            (f"%{search_clean}%", f"%{search_clean}%", f"%{search_clean}%"),
+        )
+    return [
+        {
+            "id": r["id"],
+            "household_id": r["household_id"],
+            "full_name": r["full_name"],
+            "birthdate": str(r["birthdate"]),
+            "age": calc_age(r["birthdate"]),
+            "age_label": age_label(r["birthdate"]),
+            "sex": r["sex"],
+            "contact": r["contact"],
+            "email": r["email"],
+            "address": r["address"],
+            "priority_group": r["priority_group"],
+            "allergies": r["allergies"],
+            "verification_status": r["verification_status"],
+            "rejection_reason": r["rejection_reason"],
+        }
+        for r in rows
+    ]
+
+
+@app.post(
+    "/api/patients",
+    status_code=status.HTTP_201_CREATED,
+    tags=["Patients"],
+    summary="Create a Verified patient record (staff/admin)",
+)
+def api_create_patient(
+    payload: PatientCreateRequest,
+    _current_user: Dict[str, Any] = Depends(require_api_user),
+):
+    if payload.household_id is not None:
+        h = query("SELECT id FROM households WHERE id = %s", (payload.household_id,), one=True)
+        if not h:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Household not found.")
+
+    dup = query(
+        "SELECT id FROM patients WHERE LOWER(full_name) = LOWER(%s) AND birthdate = %s LIMIT 1",
+        (payload.full_name, payload.birthdate.isoformat()),
+        one=True,
+    )
+    if dup:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Patient '{payload.full_name}' (born {payload.birthdate.isoformat()}) already exists.",
+        )
+
+    pid = insert(
+        """
+        INSERT INTO patients
+        (household_id, full_name, birthdate, sex, contact, address, email,
+         verification_status, priority_group, allergies)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, 'Verified', %s, %s)
+        """,
+        (
+            payload.household_id,
+            payload.full_name,
+            payload.birthdate.isoformat(),
+            payload.sex,
+            payload.contact,
+            payload.purok,
+            payload.email,
+            payload.priority_group,
+            payload.allergies,
+        ),
+    )
+    return {
+        "id": pid,
+        "full_name": payload.full_name,
+        "birthdate": payload.birthdate.isoformat(),
+        "address": payload.purok,
+        "priority_group": payload.priority_group,
+        "verification_status": "Verified",
+    }
+
+
+@app.get(
+    "/api/patients/{patient_id}",
+    tags=["Patients"],
+    summary="Get patient clinical profile and full visit history",
+)
+def api_get_patient(
+    patient_id: int,
+    _current_user: Dict[str, Any] = Depends(require_api_user),
+):
+    patient = query("SELECT * FROM patients WHERE id = %s", (patient_id,), one=True)
+    if not patient:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
+
+    visits = query(
+        """
+        SELECT id, visit_date, reason, schedule_id, attending_provider,
+               bp, temperature, weight_kg, diagnosis, treatment, disposition, follow_up_date
+        FROM visits WHERE patient_id = %s ORDER BY visit_date DESC, id DESC
+        """,
+        (patient_id,),
+    )
+    return {
+        "id": patient["id"],
+        "household_id": patient["household_id"],
+        "full_name": patient["full_name"],
+        "birthdate": str(patient["birthdate"]),
+        "age": calc_age(patient["birthdate"]),
+        "age_label": age_label(patient["birthdate"]),
+        "sex": patient["sex"],
+        "contact": patient["contact"],
+        "email": patient["email"],
+        "address": patient["address"],
+        "priority_group": patient["priority_group"],
+        "allergies": patient["allergies"],
+        "verification_status": patient["verification_status"],
+        "rejection_reason": patient["rejection_reason"],
+        "visits": [
+            {
+                "id": v["id"],
+                "visit_date": str(v["visit_date"]),
+                "reason": v["reason"],
+                "schedule_id": v["schedule_id"],
+                "attending_provider": v["attending_provider"],
+                "bp": v["bp"],
+                "temperature": v["temperature"],
+                "weight_kg": v["weight_kg"],
+                "diagnosis": v["diagnosis"],
+                "treatment": v["treatment"],
+                "disposition": v["disposition"],
+                "follow_up_date": str(v["follow_up_date"]) if v["follow_up_date"] else None,
+            }
+            for v in visits
+        ],
+    }
+
+
 @app.put(
     "/api/patients/{patient_id}/verify",
     tags=["Patients"],
@@ -2408,6 +3309,163 @@ def api_verify_patient(
     }
 
 
+@app.post(
+    "/api/patients/{patient_id}/visits",
+    status_code=status.HTTP_201_CREATED,
+    tags=["Patients"],
+    summary="Record a clinical walk-in visit for a patient",
+)
+def api_create_patient_visit(
+    patient_id: int,
+    payload: VisitCreateRequest,
+    current_user: Dict[str, Any] = Depends(require_api_user),
+):
+    patient = query("SELECT id, full_name FROM patients WHERE id = %s", (patient_id,), one=True)
+    if not patient:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
+
+    dup_visit = query(
+        "SELECT id FROM visits WHERE patient_id = %s AND visit_date = %s AND LOWER(reason) = LOWER(%s) LIMIT 1",
+        (patient_id, payload.visit_date.isoformat(), payload.reason),
+        one=True,
+    )
+    if dup_visit:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Duplicate visit prevented: '{payload.reason}' on {payload.visit_date.isoformat()} is already recorded for this patient.",
+        )
+
+    vid = insert(
+        """
+        INSERT INTO visits
+        (patient_id, visit_date, reason, attending_provider, bp, temperature,
+         weight_kg, diagnosis, treatment, disposition, follow_up_date)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """,
+        (
+            patient_id,
+            payload.visit_date.isoformat(),
+            payload.reason,
+            (payload.attending_provider or "").strip() or current_user["full_name"],
+            (payload.bp or "").strip() or None,
+            (payload.temperature or "").strip() or None,
+            (payload.weight_kg or "").strip() or None,
+            (payload.diagnosis or "").strip() or None,
+            (payload.treatment or "").strip() or None,
+            payload.disposition,
+            payload.follow_up_date.isoformat() if payload.follow_up_date else None,
+        ),
+    )
+    return {
+        "id": vid,
+        "patient_id": patient_id,
+        "visit_date": payload.visit_date.isoformat(),
+        "reason": payload.reason,
+        "disposition": payload.disposition,
+    }
+
+
+@app.delete(
+    "/api/patients/{patient_id}",
+    tags=["Patients"],
+    summary="Permanently delete a patient record (Admin only)",
+)
+def api_delete_patient(
+    patient_id: int,
+    _admin_user: Dict[str, Any] = Depends(require_api_admin),
+):
+    patient = query("SELECT id, full_name FROM patients WHERE id = %s", (patient_id,), one=True)
+    if not patient:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
+    run("DELETE FROM patients WHERE id = %s", (patient_id,))
+    return {"deleted": True, "id": patient_id, "full_name": patient["full_name"]}
+
+
+@app.get(
+    "/api/schedules",
+    tags=["Schedules"],
+    summary="List health service schedules with queue progress counts",
+)
+def api_list_schedules(
+    _current_user: Dict[str, Any] = Depends(require_api_user),
+):
+    rows = _schedules_with_counts()
+    return [
+        {
+            "id": r["id"],
+            "service": r["service"],
+            "doctor": r["doctor"],
+            "sched_date": str(r["sched_date"]),
+            "sched_time": t12(r["sched_time"]),
+            "place": r["place"],
+            "status": r["status"],
+            "queue_total": int(r["queue_total"] or 0),
+            "queue_done": int(r["queue_done"] or 0),
+        }
+        for r in rows
+    ]
+
+
+@app.post(
+    "/api/schedules",
+    status_code=status.HTTP_201_CREATED,
+    tags=["Schedules"],
+    summary="Create a new active health service schedule (rejects past dates and duplicates)",
+)
+def api_create_schedule(
+    payload: ScheduleCreateRequest,
+    _current_user: Dict[str, Any] = Depends(require_api_user),
+):
+    dup_sched = query(
+        "SELECT id FROM schedules WHERE status = 'Active' AND LOWER(service) = LOWER(%s) "
+        "AND sched_date = %s AND sched_time = %s AND LOWER(place) = LOWER(%s) LIMIT 1",
+        (payload.service, payload.sched_date.isoformat(), payload.sched_time, payload.place),
+        one=True,
+    )
+    if dup_sched:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An active schedule with the exact same service, date, time, and venue already exists.",
+        )
+
+    sid = insert(
+        "INSERT INTO schedules (service, doctor, sched_date, sched_time, place, status) "
+        "VALUES (%s, %s, %s, %s, %s, 'Active')",
+        (
+            payload.service,
+            payload.doctor,
+            payload.sched_date.isoformat(),
+            payload.sched_time,
+            payload.place,
+        ),
+    )
+    return {
+        "id": sid,
+        "service": payload.service,
+        "doctor": payload.doctor,
+        "sched_date": payload.sched_date.isoformat(),
+        "sched_time": t12(payload.sched_time),
+        "place": payload.place,
+        "status": "Active",
+    }
+
+
+@app.delete(
+    "/api/schedules/{schedule_id}",
+    tags=["Schedules"],
+    summary="Permanently delete a schedule (Admin only)",
+)
+def api_delete_schedule(
+    schedule_id: int,
+    _admin_user: Dict[str, Any] = Depends(require_api_admin),
+):
+    schedule = query("SELECT id, service FROM schedules WHERE id = %s", (schedule_id,), one=True)
+    if not schedule:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Schedule not found.")
+    run("DELETE FROM schedules WHERE id = %s", (schedule_id,))
+    return {"deleted": True, "id": schedule_id, "service": schedule["service"]}
+
+
 @app.get(
     "/api/schedules/{schedule_id}/queue",
     tags=["Schedule Queue"],
@@ -2431,6 +3489,7 @@ def api_get_schedule_queue(
                 "full_name": r["full_name"],
                 "birthdate": str(r["birthdate"]),
                 "age": calc_age(r["birthdate"]),
+                "age_label": age_label(r["birthdate"]),
                 "sex": r["sex"],
                 "address": r["address"],
                 "priority_group": r["priority_group"],
@@ -2508,6 +3567,61 @@ def api_complete_schedule_checkup(
         "visit_id": visit_id,
         "completed_by": current_user["full_name"],
         "message": msg,
+    }
+
+
+@app.get(
+    "/api/schedules/{schedule_id}/notices",
+    tags=["Notices"],
+    summary="List prepared notices for a schedule filtered by Purok and Priority Group",
+)
+def api_list_schedule_notices(
+    schedule_id: int,
+    purok: str = Query(default=""),
+    priority_group: str = Query(default=""),
+    _current_user: Dict[str, Any] = Depends(require_api_user),
+):
+    schedule = query("SELECT id, service, sched_date, status FROM schedules WHERE id = %s", (schedule_id,), one=True)
+    if not schedule:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Schedule not found.")
+    rows = _fetch_filtered_notices(schedule_id, purok, priority_group)
+    return {
+        "schedule_id": schedule_id,
+        "service": schedule["service"],
+        "total": len(rows),
+        "notices": rows,
+    }
+
+
+@app.post(
+    "/api/schedules/{schedule_id}/notices/email",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["Notices"],
+    summary="Queue selected notices for non-blocking background email delivery",
+)
+def api_email_schedule_notices(
+    schedule_id: int,
+    payload: NoticeEmailRequest,
+    background_tasks: BackgroundTasks,
+    _current_user: Dict[str, Any] = Depends(require_api_user),
+):
+    schedule = query("SELECT id, status FROM schedules WHERE id = %s", (schedule_id,), one=True)
+    if not schedule:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Schedule not found.")
+    if schedule["status"] != "Active":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot email notices for a Cancelled schedule.")
+
+    unique_ids = list(dict.fromkeys(x for x in payload.notice_ids if x > 0))
+    if not unique_ids:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At least one valid notice ID is required.")
+
+    _mark_notices_queued(schedule_id, unique_ids)
+    background_tasks.add_task(_send_notice_emails_background, schedule_id, unique_ids)
+    return {
+        "queued": len(unique_ids),
+        "schedule_id": schedule_id,
+        "notice_ids": unique_ids,
+        "message": "Notices queued for background email delivery.",
     }
 
 

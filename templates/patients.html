@@ -152,7 +152,9 @@
                   <button type="submit" class="btn-sm">Approve</button>
                 </form>
                 <button type="button" class="btn-sm btn-red"
-                        onclick="openRejectModal({{ r.id }}, {{ r.full_name|tojson }})">
+                        data-pid="{{ r.id }}"
+                        data-name="{{ r.full_name }}"
+                        onclick="openRejectModal(this)">
                   Reject
                 </button>
                 <a href="/patients/{{ r.id }}" class="btn btn-sm btn-gray">View</a>
@@ -202,7 +204,9 @@
 </div>
 
 <script>
-  function openRejectModal(pid, name) {
+  function openRejectModal(btn) {
+    var pid = btn.getAttribute("data-pid");
+    var name = btn.getAttribute("data-name") || "";
     document.getElementById("rejectPatientName").textContent = name;
     document.getElementById("rejectForm").action = "/patients/" + pid + "/reject";
     document.getElementById("rejection_reason").value = "";

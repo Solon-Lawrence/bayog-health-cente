@@ -163,12 +163,19 @@
 
     .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
     .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    .filter-grid { display: grid; grid-template-columns: 2fr 1fr 1fr auto; gap: 10px; align-items: end; }
 
     @media (max-width: 768px) {
       body { flex-direction: column; }
       .sidebar { width: 100%; }
       .main { padding: 18px; }
-      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+      .grid-2, .grid-3, .filter-grid { grid-template-columns: 1fr; }
+    }
+    @media print {
+      .sidebar, .topbar, .no-print { display: none !important; }
+      body { background: #fff; }
+      .main { padding: 0; }
+      .card, .stat { box-shadow: none; border: 1px solid #ccc; break-inside: avoid; }
     }
   </style>
 </head>
@@ -192,6 +199,7 @@
           <span class="nav-pill">{{ pending_count }}</span>
         {% endif %}
       </a>
+      <a href="/households" class="{{ 'active' if active_page == 'households' }}">Households</a>
       <a href="/schedules" class="{{ 'active' if active_page == 'schedules' }}">Schedules &amp; Queue</a>
       <a href="/notices" class="{{ 'active' if active_page == 'notices' }}">Notices</a>
       <a href="/import" class="{{ 'active' if active_page == 'import' }}">Import / Export</a>

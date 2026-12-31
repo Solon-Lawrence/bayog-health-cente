@@ -17,11 +17,17 @@
 <!-- Live Summary Cards -->
 <div class="stats" style="margin-bottom:20px;">
   <div class="stat"><div class="num">{{ counts.total }}</div>Total Queued</div>
+  <div class="stat stat-warn"><div class="num">{{ counts.scheduled }}</div>Scheduled</div>
   <div class="stat" style="border-top:4px solid #1f6fb2;"><div class="num" style="color:#1f6fb2;">{{ counts.waiting }}</div>Waiting (Checked In)</div>
   <div class="stat stat-done"><div class="num">{{ counts.done }}</div>Done (Completed)</div>
   <div class="stat" style="border-top:4px solid #d9534f;"><div class="num" style="color:#b52b27;">{{ counts.no_show }}</div>No-Show</div>
 </div>
 
+{% if schedule.status != 'Active' %}
+  <div class="error">
+    This schedule has been <strong>Cancelled</strong>. Queue additions and check-up completions are disabled; existing records remain visible for audit.
+  </div>
+{% else %}
 <!-- Populate Queue Controls -->
 <div style="display:flex; gap:18px; flex-wrap:wrap; margin-bottom:20px;">
   <div class="card" style="flex:1; min-width:300px; margin-bottom:0;">
@@ -55,6 +61,7 @@
     </form>
   </div>
 </div>
+{% endif %}
 
 <!-- Queue Table -->
 <div class="card">
@@ -109,21 +116,28 @@
             {% if r.status == 'Done' %}
               <a href="/schedules/{{ schedule.id }}/queue/{{ r.id }}/slip" target="_blank" class="btn btn-sm btn-outline">Print Slip</a>
               <a href="/patients/{{ r.patient_id }}" class="btn btn-sm btn-gray">Visit Log</a>
-            {% else %}
+            {% elif schedule.status == 'Active' %}
               {% if r.status != 'Waiting' %}
                 <form method="POST" action="/schedules/{{ schedule.id }}/queue/{{ r.id }}/checkin" style="display:inline;">
                   <button type="submit" class="btn-sm btn-blue">Check In</button>
                 </form>
               {% endif %}
               <button type="button" class="btn-sm"
-                      onclick="openCompleteModal({{ r.id }}, {{ r.full_name|tojson }}, {{ (r.allergies or '')|tojson }}, {{ (r.priority_group or 'General')|tojson }})">
+                      data-att-id="{{ r.id }}"
+                      data-name="{{ r.full_name }}"
+                      data-allergies="{{ r.allergies or '' }}"
+                      data-priority="{{ r.priority_group or 'General' }}"
+                      onclick="openCompleteModal(this)">
                 Mark as Done
               </button>
               {% if r.status != 'No-Show' %}
-                <form method="POST" action="/schedules/{{ schedule.id }}/queue/{{ r.id }}/noshow" style="display:inline;">
-                  <button type="submit" class="btn-sm btn-red" onclick="return confirm('Mark {{ r.full_name }} as No-Show?');">No-Show</button>
+                <form method="POST" action="/schedules/{{ schedule.id }}/queue/{{ r.id }}/noshow" style="display:inline;"
+                      data-confirm-name="{{ r.full_name }}" onsubmit="return confirmNoShow(this);">
+                  <button type="submit" class="btn-sm btn-red">No-Show</button>
                 </form>
               {% endif %}
+            {% else %}
+              <a href="/patients/{{ r.patient_id }}" class="btn btn-sm btn-gray">View</a>
             {% endif %}
           </td>
         </tr>
@@ -191,7 +205,7 @@
         </div>
         <div>
           <label for="m_followup">Follow-Up Date (Optional)</label>
-          <input type="date" id="m_followup" name="follow_up_date">
+          <input type="date" id="m_followup" name="follow_up_date" min="{{ today_iso }}">
         </div>
       </div>
 
@@ -204,6 +218,8 @@
 </div>
 
 <script>
+  var defaultDoctor = {{ schedule.doctor|tojson }};
+
   function filterWalkinOptions() {
     var q = document.getElementById("walkinSearch").value.trim().toLowerCase();
     var sel = document.getElementById("walkinSelect");
@@ -214,7 +230,17 @@
     }
   }
 
-  function openCompleteModal(attId, name, allergies, priorityGroup) {
+  function confirmNoShow(form) {
+    var name = form.getAttribute("data-confirm-name") || "this patient";
+    return confirm("Mark " + name + " as No-Show?");
+  }
+
+  function openCompleteModal(btn) {
+    var attId = btn.getAttribute("data-att-id");
+    var name = btn.getAttribute("data-name") || "";
+    var allergies = btn.getAttribute("data-allergies") || "";
+    var priorityGroup = btn.getAttribute("data-priority") || "General";
+
     document.getElementById("modalPatientName").textContent = name;
     document.getElementById("modalPriorityBadge").textContent = priorityGroup;
     var alertBox = document.getElementById("modalAllergyAlert");
@@ -225,7 +251,7 @@
       alertBox.style.display = "none";
     }
     document.getElementById("completeForm").action = "/schedules/{{ schedule.id }}/queue/" + attId + "/complete";
-    document.getElementById("m_provider").value = {{ schedule.doctor|tojson }};
+    document.getElementById("m_provider").value = defaultDoctor;
     document.getElementById("m_bp").value = "";
     document.getElementById("m_temp").value = "";
     document.getElementById("m_weight").value = "";

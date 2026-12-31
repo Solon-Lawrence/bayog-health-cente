@@ -215,6 +215,7 @@ ALTER TABLE `households`
 ALTER TABLE `notices`
   ADD PRIMARY KEY (`id`),
   ADD UNIQUE KEY `schedule_id` (`schedule_id`,`household_id`),
+  ADD UNIQUE KEY `uniq_notice_schedule_patient` (`schedule_id`,`patient_id`),
   ADD KEY `household_id` (`household_id`),
   ADD KEY `patient_id` (`patient_id`);
 
@@ -230,7 +231,8 @@ ALTER TABLE `schedule_attendance`
   ADD PRIMARY KEY (`id`),
   ADD UNIQUE KEY `uniq_schedule_patient` (`schedule_id`,`patient_id`),
   ADD KEY `idx_sa_schedule` (`schedule_id`),
-  ADD KEY `idx_sa_patient` (`patient_id`);
+  ADD KEY `idx_sa_patient` (`patient_id`),
+  ADD KEY `idx_sa_visit` (`visit_id`);
 
 ALTER TABLE `staff_codes`
   ADD PRIMARY KEY (`id`),
@@ -244,7 +246,8 @@ ALTER TABLE `users`
 
 ALTER TABLE `visits`
   ADD PRIMARY KEY (`id`),
-  ADD KEY `patient_id` (`patient_id`);
+  ADD KEY `patient_id` (`patient_id`),
+  ADD KEY `schedule_id` (`schedule_id`);
 
 --
 -- AUTO_INCREMENT for dumped tables
@@ -288,10 +291,12 @@ ALTER TABLE `patients`
 
 ALTER TABLE `schedule_attendance`
   ADD CONSTRAINT `sa_ibfk_schedule` FOREIGN KEY (`schedule_id`) REFERENCES `schedules` (`id`) ON DELETE CASCADE,
-  ADD CONSTRAINT `sa_ibfk_patient` FOREIGN KEY (`patient_id`) REFERENCES `patients` (`id`) ON DELETE CASCADE;
+  ADD CONSTRAINT `sa_ibfk_patient` FOREIGN KEY (`patient_id`) REFERENCES `patients` (`id`) ON DELETE CASCADE,
+  ADD CONSTRAINT `sa_ibfk_visit` FOREIGN KEY (`visit_id`) REFERENCES `visits` (`id`) ON DELETE SET NULL;
 
 ALTER TABLE `visits`
-  ADD CONSTRAINT `visits_ibfk_1` FOREIGN KEY (`patient_id`) REFERENCES `patients` (`id`) ON DELETE CASCADE;
+  ADD CONSTRAINT `visits_ibfk_1` FOREIGN KEY (`patient_id`) REFERENCES `patients` (`id`) ON DELETE CASCADE,
+  ADD CONSTRAINT `visits_ibfk_2` FOREIGN KEY (`schedule_id`) REFERENCES `schedules` (`id`) ON DELETE SET NULL;
 COMMIT;
 
 /*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;

@@ -1,4 +1,5 @@
 import os
+import re
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -20,7 +21,8 @@ DB_HOST = os.getenv("DB_HOST", "localhost").strip()
 DB_PORT = int(os.getenv("DB_PORT", "3306"))
 DB_USER = os.getenv("DB_USER", "root").strip()
 DB_PASSWORD = os.getenv("DB_PASSWORD", "")
-DB_NAME = os.getenv("DB_NAME", "bayog_health").strip()
+_RAW_DB_NAME = os.getenv("DB_NAME", "bayog_health").strip()
+DB_NAME = _RAW_DB_NAME if re.fullmatch(r"[A-Za-z0-9_]{1,64}", _RAW_DB_NAME) else "bayog_health"
 SQLITE_PATH = os.getenv("SQLITE_PATH", str(BASE_DIR / "bayog_health.db"))
 
 # Active backend resolved during init_db()
@@ -294,7 +296,9 @@ def _create_base_tables_mysql(conn) -> None:
           `follow_up_date` date DEFAULT NULL,
           PRIMARY KEY (`id`),
           KEY `patient_id` (`patient_id`),
-          CONSTRAINT `visits_ibfk_1` FOREIGN KEY (`patient_id`) REFERENCES `patients` (`id`) ON DELETE CASCADE
+          KEY `schedule_id` (`schedule_id`),
+          CONSTRAINT `visits_ibfk_1` FOREIGN KEY (`patient_id`) REFERENCES `patients` (`id`) ON DELETE CASCADE,
+          CONSTRAINT `visits_ibfk_2` FOREIGN KEY (`schedule_id`) REFERENCES `schedules` (`id`) ON DELETE SET NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
         """,
         """
@@ -310,10 +314,12 @@ def _create_base_tables_mysql(conn) -> None:
           `email_error` varchar(255) DEFAULT NULL,
           PRIMARY KEY (`id`),
           UNIQUE KEY `schedule_id` (`schedule_id`,`household_id`),
+          UNIQUE KEY `uniq_notice_schedule_patient` (`schedule_id`,`patient_id`),
           KEY `household_id` (`household_id`),
           KEY `patient_id` (`patient_id`),
           CONSTRAINT `notices_ibfk_1` FOREIGN KEY (`schedule_id`) REFERENCES `schedules` (`id`) ON DELETE CASCADE,
-          CONSTRAINT `notices_ibfk_2` FOREIGN KEY (`household_id`) REFERENCES `households` (`id`) ON DELETE CASCADE
+          CONSTRAINT `notices_ibfk_2` FOREIGN KEY (`household_id`) REFERENCES `households` (`id`) ON DELETE CASCADE,
+          CONSTRAINT `notices_ibfk_3` FOREIGN KEY (`patient_id`) REFERENCES `patients` (`id`) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
         """,
         """
@@ -331,8 +337,10 @@ def _create_base_tables_mysql(conn) -> None:
           UNIQUE KEY `uniq_schedule_patient` (`schedule_id`,`patient_id`),
           KEY `idx_sa_schedule` (`schedule_id`),
           KEY `idx_sa_patient` (`patient_id`),
+          KEY `idx_sa_visit` (`visit_id`),
           CONSTRAINT `sa_ibfk_schedule` FOREIGN KEY (`schedule_id`) REFERENCES `schedules` (`id`) ON DELETE CASCADE,
-          CONSTRAINT `sa_ibfk_patient` FOREIGN KEY (`patient_id`) REFERENCES `patients` (`id`) ON DELETE CASCADE
+          CONSTRAINT `sa_ibfk_patient` FOREIGN KEY (`patient_id`) REFERENCES `patients` (`id`) ON DELETE CASCADE,
+          CONSTRAINT `sa_ibfk_visit` FOREIGN KEY (`visit_id`) REFERENCES `visits` (`id`) ON DELETE SET NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
         """,
     ]
@@ -421,7 +429,8 @@ def _create_base_tables_sqlite(conn) -> None:
           treatment TEXT DEFAULT NULL,
           disposition VARCHAR(50) DEFAULT 'Treated & Discharged',
           follow_up_date DATE DEFAULT NULL,
-          FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE
+          FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE,
+          FOREIGN KEY (schedule_id) REFERENCES schedules(id) ON DELETE SET NULL
         )
         """,
         """
@@ -436,8 +445,10 @@ def _create_base_tables_sqlite(conn) -> None:
           email_status VARCHAR(20) NOT NULL DEFAULT 'Not Sent',
           email_error VARCHAR(255) DEFAULT NULL,
           UNIQUE (schedule_id, household_id),
+          UNIQUE (schedule_id, patient_id),
           FOREIGN KEY (schedule_id) REFERENCES schedules(id) ON DELETE CASCADE,
-          FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE
+          FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE,
+          FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE
         )
         """,
         """
@@ -453,7 +464,8 @@ def _create_base_tables_sqlite(conn) -> None:
           visit_id INTEGER DEFAULT NULL,
           UNIQUE (schedule_id, patient_id),
           FOREIGN KEY (schedule_id) REFERENCES schedules(id) ON DELETE CASCADE,
-          FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE
+          FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE,
+          FOREIGN KEY (visit_id) REFERENCES visits(id) ON DELETE SET NULL
         )
         """,
     ]
@@ -522,6 +534,33 @@ def _run_migrations(conn) -> None:
         try:
             with conn.cursor() as cur:
                 cur.execute("ALTER TABLE `notices` MODIFY COLUMN `household_id` INT(11) DEFAULT NULL")
+        except Exception:
+            pass
+
+    # Ensure unique (schedule_id, patient_id) index exists on notices to prevent duplicate patient notices
+    if DB_BACKEND == "mysql":
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT COUNT(*) AS n FROM INFORMATION_SCHEMA.STATISTICS "
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'notices' "
+                    "AND INDEX_NAME = 'uniq_notice_schedule_patient'",
+                    (DB_NAME,),
+                )
+                row = cur.fetchone()
+                if not row or int(row.get("n") or 0) == 0:
+                    cur.execute(
+                        "ALTER TABLE `notices` "
+                        "ADD UNIQUE KEY `uniq_notice_schedule_patient` (`schedule_id`, `patient_id`)"
+                    )
+        except Exception:
+            pass
+    else:
+        try:
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uniq_notice_schedule_patient "
+                "ON notices (schedule_id, patient_id)"
+            )
         except Exception:
             pass
 

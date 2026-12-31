@@ -69,10 +69,12 @@
           <td><span class="badge {{ 'badge-purple' if u.role == 'Admin' else 'badge-blue' }}">{{ u.role }}</span></td>
           <td>
             {% if u.id != session.get('user_id') %}
-              <form method="post" action="/admin/staff" style="display:inline;">
+              <form method="post" action="/admin/staff" style="display:inline;"
+                    data-confirm-msg="Deactivate {{ u.full_name }}?"
+                    onsubmit="return confirmStaffAction(this);">
                 <input type="hidden" name="user_id" value="{{ u.id }}">
                 <input type="hidden" name="action" value="deactivate">
-                <button class="btn-sm btn-red" type="submit" onclick="return confirm('Deactivate {{ u.full_name }}?');">Deactivate</button>
+                <button class="btn-sm btn-red" type="submit">Deactivate</button>
               </form>
             {% else %}
               <em>(You)</em>
@@ -110,10 +112,12 @@
               <input type="hidden" name="action" value="reactivate">
               <button class="btn-sm" type="submit">Reactivate</button>
             </form>
-            <form method="post" action="/admin/staff" style="display:inline; margin-left:4px;">
+            <form method="post" action="/admin/staff" style="display:inline; margin-left:4px;"
+                  data-confirm-msg="PERMANENTLY DELETE {{ u.full_name }}? This cannot be undone!"
+                  onsubmit="return confirmStaffAction(this);">
               <input type="hidden" name="user_id" value="{{ u.id }}">
               <input type="hidden" name="action" value="delete">
-              <button class="btn-sm btn-red" type="submit" onclick="return confirm('PERMANENTLY DELETE {{ u.full_name }}? This cannot be undone!');">Delete</button>
+              <button class="btn-sm btn-red" type="submit">Delete</button>
             </form>
           </td>
         </tr>
@@ -124,4 +128,11 @@
     <p>No deactivated accounts found{% if q %} for "{{ q }}"{% endif %}.</p>
   {% endif %}
 </div>
+
+<script>
+  function confirmStaffAction(form) {
+    var msg = form.getAttribute("data-confirm-msg") || "Confirm this action?";
+    return confirm(msg);
+  }
+</script>
 {% endblock %}

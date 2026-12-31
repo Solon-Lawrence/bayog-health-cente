@@ -47,6 +47,14 @@
         </p>
         <p style="margin:6px 0; font-size:14px;"><strong>Sex:</strong> {{ patient.sex }}</p>
         <p style="margin:6px 0; font-size:14px;"><strong>Address:</strong> {{ patient.address or 'N/A' }}</p>
+        <p style="margin:6px 0; font-size:14px;">
+          <strong>Household:</strong>
+          {% if patient.household_no %}
+            {{ patient.household_no }} ({{ patient.household_head }})
+          {% else %}
+            Not linked
+          {% endif %}
+        </p>
         <p style="margin:6px 0; font-size:14px;"><strong>Contact:</strong> {{ patient.contact or 'N/A' }}</p>
         <p style="margin:6px 0; font-size:14px;"><strong>Email:</strong> {{ patient.email or 'N/A' }}</p>
         {% if patient.allergies %}
@@ -57,6 +65,56 @@
         {% if patient.rejection_reason %}
           <p style="margin:8px 0 0; font-size:13px; color:#9b1c1c;"><strong>Rejection Reason:</strong> {{ patient.rejection_reason }}</p>
         {% endif %}
+
+        {% if patient.verification_status == 'Pending' %}
+          <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;">
+            <form method="POST" action="/patients/{{ patient.id }}/verify" style="margin:0;">
+              <input type="hidden" name="next_status" value="Pending">
+              <button type="submit" class="btn-sm">Approve &amp; Verify</button>
+            </form>
+            <a href="/patients/pending" class="btn btn-sm btn-gray">Back to Pending Queue</a>
+          </div>
+        {% endif %}
+
+        <details style="margin-top:14px; border-top:1px solid #e6ecea; padding-top:10px;">
+          <summary style="cursor:pointer; font-size:13px; font-weight:600; color:#1b7a65;">
+            Edit Clinical Profile (Allergies, Priority, Household, Contact)
+          </summary>
+          <form method="POST" action="/patients/{{ patient.id }}/update" style="margin-top:10px;">
+            <label for="u_purok">Purok (Brgy. Bayog)</label>
+            <select id="u_purok" name="purok">
+              {% for p in purok_options %}
+                <option value="{{ p }}" {{ 'selected' if patient.address == p }}>{{ p }}</option>
+              {% endfor %}
+            </select>
+            <label for="u_pg">Priority Group</label>
+            <select id="u_pg" name="priority_group">
+              {% for pg in priority_groups %}
+                <option value="{{ pg }}" {{ 'selected' if (patient.priority_group or 'General') == pg }}>{{ pg }}</option>
+              {% endfor %}
+            </select>
+            <label for="u_household">Household (Optional)</label>
+            <select id="u_household" name="household_id">
+              <option value="">-- None / Not linked --</option>
+              {% for h in households %}
+                <option value="{{ h.id }}" {{ 'selected' if patient.household_id == h.id }}>{{ h.household_no }} - {{ h.head_name }}</option>
+              {% endfor %}
+            </select>
+            <label for="u_allergies">Known Allergies</label>
+            <input type="text" id="u_allergies" name="allergies" value="{{ patient.allergies or '' }}" placeholder="Leave blank if none">
+            <div class="grid-2">
+              <div>
+                <label for="u_contact">Contact</label>
+                <input type="text" id="u_contact" name="contact" value="{{ patient.contact or '' }}" placeholder="09XXXXXXXXX">
+              </div>
+              <div>
+                <label for="u_email">Email</label>
+                <input type="email" id="u_email" name="email" value="{{ patient.email or '' }}" placeholder="name@gmail.com">
+              </div>
+            </div>
+            <button type="submit" class="btn-sm" style="width:100%;">Update Clinical Profile</button>
+          </form>
+        </details>
       </div>
 
       <div class="card">

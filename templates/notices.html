@@ -20,7 +20,7 @@
 <!-- Step 1: Select Schedule & Filters -->
 <div class="card">
   <h3 style="margin-top:0;">1. Select Schedule &amp; Filter Recipients</h3>
-  <form method="GET" action="/notices" style="display:grid; grid-template-columns: 2fr 1fr 1fr auto; gap:10px; align-items:end;">
+  <form method="GET" action="/notices" class="filter-grid">
     <div>
       <label for="schedule">Schedule</label>
       <select id="schedule" name="schedule" style="margin-bottom:0;" required>
@@ -157,6 +157,8 @@
               {% if r.email_status == 'Sent' %}
                 <span class="badge badge-green">Sent</span>
                 {% if r.emailed_at %}<div style="font-size:11px; color:#555; margin-top:2px;">{{ r.emailed_at }}</div>{% endif %}
+              {% elif r.email_status == 'Queued' %}
+                <span class="badge badge-blue">Queued…</span>
               {% elif r.email_status == 'Failed' %}
                 <span class="badge badge-red" title="{{ r.email_error }}">Failed</span>
                 {% if r.email_error %}

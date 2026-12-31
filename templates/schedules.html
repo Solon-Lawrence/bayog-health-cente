@@ -28,7 +28,7 @@
       <input type="text" id="doctor" name="doctor" value="{{ edit.doctor if edit else '' }}" placeholder="e.g. Dr. Maria Santos" required>
 
       <label for="sched_date">Date</label>
-      <input type="date" id="sched_date" name="sched_date" value="{{ edit.sched_date if edit else '' }}" required>
+      <input type="date" id="sched_date" name="sched_date" value="{{ edit.sched_date if edit else '' }}" min="{{ today_iso }}" required>
 
       <label for="sched_time">Time</label>
       <input type="time" id="sched_time" name="sched_time" value="{{ edit.sched_time|hhmm if edit else '' }}" required>

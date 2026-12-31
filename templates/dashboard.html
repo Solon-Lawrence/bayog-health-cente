@@ -5,12 +5,14 @@
     <h1 style="margin:0 0 5px 0; font-size:34px; font-weight:600; color:#1b7a65;">Dashboard</h1>
     <p style="margin:0; color:#777;">Welcome, {{ session.get('full_name', '') }}. Here is a summary of the health center.</p>
   </div>
-  <div style="display:flex; gap:10px; flex-wrap:wrap;">
+  <div class="no-print" style="display:flex; gap:10px; flex-wrap:wrap;">
     {% if s.pending_verifications > 0 %}
       <a href="/patients/pending" class="btn btn-amber">
         Review {{ s.pending_verifications }} Pending Resident{{ 's' if s.pending_verifications != 1 else '' }}
       </a>
     {% endif %}
+    <button type="button" class="btn btn-gray" onclick="window.print()">Print Summary</button>
+    <a href="/export/monthly-summary" class="btn btn-outline">Monthly Summary CSV</a>
     {% if session.get('role') == 'Admin' %}
       <a href="/admin/staff" class="btn">Manage Staff</a>
     {% endif %}
@@ -27,7 +29,7 @@
   <a href="/schedules" class="stat stat-done">
     <div class="num">{{ s.completed_checkups }}</div>Completed Check-Ups (Done)
   </a>
-  <div class="stat"><div class="num">{{ s.households }}</div>Households</div>
+  <a href="/households" class="stat"><div class="num">{{ s.households }}</div>Households</a>
   <a href="/schedules" class="stat"><div class="num">{{ s.upcoming }}</div>Upcoming Services</a>
 </div>
 
@@ -35,17 +37,17 @@
   <div class="card" style="flex:1; min-width:320px;">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
       <h3 style="margin:0;">Upcoming Services</h3>
-      <a href="/schedules" style="font-size:13px; color:#1b7a65; text-decoration:none; font-weight:500;">View All →</a>
+      <a href="/schedules" class="no-print" style="font-size:13px; color:#1b7a65; text-decoration:none; font-weight:500;">View All →</a>
     </div>
     <table>
-      <tr><th>Service</th><th>Doctor</th><th>Date</th><th>Time</th><th>Queue</th></tr>
+      <tr><th>Service</th><th>Doctor</th><th>Date</th><th>Time</th><th class="no-print">Queue</th></tr>
       {% for r in nxt %}
         <tr>
           <td>{{ r.service }}</td>
           <td>{{ r.doctor }}</td>
           <td>{{ r.sched_date }}</td>
           <td>{{ r.sched_time|t12 }}</td>
-          <td><a href="/schedules/{{ r.id }}/queue" class="btn btn-sm">Queue</a></td>
+          <td class="no-print"><a href="/schedules/{{ r.id }}/queue" class="btn btn-sm">Queue</a></td>
         </tr>
       {% else %}
         <tr><td colspan="5">No upcoming services.</td></tr>
@@ -56,7 +58,7 @@
   <div class="card" style="flex:1; min-width:320px;">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
       <h3 style="margin:0;">Recent Visits</h3>
-      <a href="/patients" style="font-size:13px; color:#1b7a65; text-decoration:none; font-weight:500;">Patients →</a>
+      <a href="/patients" class="no-print" style="font-size:13px; color:#1b7a65; text-decoration:none; font-weight:500;">Patients →</a>
     </div>
     <table>
       <tr><th>Patient</th><th>Date</th><th>Reason / Service</th><th>Disposition</th></tr>
@@ -65,7 +67,12 @@
           <td><a href="/patients/{{ v.patient_id }}" style="color:#1b7a65; font-weight:500; text-decoration:none;">{{ v.full_name }}</a></td>
           <td>{{ v.visit_date }}</td>
           <td>{{ v.reason }}</td>
-          <td><span class="badge badge-green">{{ v.disposition or 'Treated & Discharged' }}</span></td>
+          <td>
+            {% set disp = v.disposition or 'Treated & Discharged' %}
+            <span class="badge {{ 'badge-red' if 'Referred' in disp else ('badge-amber' if 'Follow' in disp else 'badge-green') }}">
+              {{ disp }}
+            </span>
+          </td>
         </tr>
       {% else %}
         <tr><td colspan="4">No visits yet.</td></tr>
@@ -73,4 +80,52 @@
     </table>
   </div>
 </div>
+
+<!-- Automated Daily & Monthly Clinical Summaries -->
+{% if summaries %}
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+    <div>
+      <h3 style="margin:0; color:#123d32;">Automated Daily &amp; Monthly Visit Summaries</h3>
+      <p style="margin:2px 0 0; font-size:12.5px; color:#666;">Automatically aggregated from clinical visit records for {{ summaries.month_name }} — no manual hand-counting required.</p>
+    </div>
+    <a href="/export/monthly-summary" class="btn btn-sm btn-outline no-print">Export Report CSV</a>
+  </div>
+  <div class="grid-3">
+    <div>
+      <h4 style="margin:0 0 6px; font-size:13.5px; color:#1b7a65;">Daily Visits (Last 7 Days)</h4>
+      <table>
+        <tr><th>Date</th><th>Visits</th></tr>
+        {% for d in summaries.daily %}
+          <tr><td>{{ d.day|longdate }}</td><td><strong>{{ d.count }}</strong></td></tr>
+        {% else %}
+          <tr><td colspan="2" style="color:#666;">No visits in the last 7 days.</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+    <div>
+      <h4 style="margin:0 0 6px; font-size:13.5px; color:#1b7a65;">Monthly Visit Totals (Recent Months)</h4>
+      <table>
+        <tr><th>Month</th><th>Total Visits</th></tr>
+        {% for m in summaries.monthly %}
+          <tr><td>{{ m.month_label }}</td><td><strong>{{ m.count }}</strong></td></tr>
+        {% else %}
+          <tr><td colspan="2" style="color:#666;">No monthly visits recorded yet.</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+    <div>
+      <h4 style="margin:0 0 6px; font-size:13.5px; color:#1b7a65;">{{ summaries.month_name }} Dispositions</h4>
+      <table>
+        <tr><th>Disposition</th><th>Count</th></tr>
+        {% for dp in summaries.dispositions %}
+          <tr><td>{{ dp.disposition }}</td><td><strong>{{ dp.count }}</strong></td></tr>
+        {% else %}
+          <tr><td colspan="2" style="color:#666;">No visits recorded this month.</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+  </div>
+</div>
+{% endif %}
 {% endblock %}
