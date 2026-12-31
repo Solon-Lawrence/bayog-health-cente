@@ -12,6 +12,7 @@
 {% endif %}
 
 <div style="display:flex; gap:20px; flex-wrap:wrap; align-items:flex-start;">
+  {% if is_clinical_user %}
   <!-- Add / Edit Schedule Form -->
   {% set fd = form_data or {} %}
   <div class="card" style="flex:1; min-width:300px; max-width:400px;">
@@ -45,9 +46,15 @@
       </div>
     </form>
   </div>
+  {% endif %}
 
   <!-- Schedule List -->
   <div class="card" style="flex:2.2; min-width:360px;">
+    {% if not is_clinical_user %}
+      <div style="background:#eef6f4; color:#2b4c42; border-left:4px solid #1b7a65; padding:10px 14px; border-radius:8px; font-size:13px; margin-bottom:14px;">
+        <strong>BHW Queue Access:</strong> Click <strong>Check-Up Queue</strong> to add residents and check in arriving patients. Creating, editing, or cancelling schedules requires a Nurse or Admin account.
+      </div>
+    {% endif %}
     <h3 style="margin-top:0;">All Schedules ({{ rows|length }})</h3>
     <div style="overflow-x:auto;">
       <table>
@@ -78,8 +85,10 @@
             </td>
             <td style="white-space:nowrap;">
               <a href="/schedules/{{ r.id }}/queue" class="btn btn-sm btn-blue">Check-Up Queue</a>
-              {% if r.status == 'Active' %}
+              {% if r.status == 'Active' and is_clinical_user %}
                 <a href="/schedules?edit={{ r.id }}" class="btn btn-sm">Edit</a>
+              {% endif %}
+              {% if r.status == 'Active' and is_admin_user %}
                 <form method="POST" action="/schedules" style="display:inline;">
                   <input type="hidden" name="action" value="cancel">
                   <input type="hidden" name="id" value="{{ r.id }}">

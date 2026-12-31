@@ -144,6 +144,7 @@ CREATE TABLE `schedule_attendance` (
 CREATE TABLE `staff_codes` (
   `id` int(11) NOT NULL,
   `code` varchar(30) NOT NULL,
+  `role` varchar(20) NOT NULL DEFAULT 'BHW',
   `is_used` tinyint(1) NOT NULL DEFAULT 0,
   `used_by` varchar(50) DEFAULT NULL,
   `created_at` datetime DEFAULT CURRENT_TIMESTAMP

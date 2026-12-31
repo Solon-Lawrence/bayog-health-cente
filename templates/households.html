@@ -6,7 +6,9 @@
     <p style="margin:0; color:#777;">Manage barangay households so every household receives official health service schedules and notices.</p>
   </div>
   <div style="display:flex; gap:8px; flex-wrap:wrap;">
-    <a href="/import" class="btn btn-outline">Bulk Import Excel / CSV</a>
+    {% if is_admin_user %}
+      <a href="/import" class="btn btn-outline">Bulk Import Excel / CSV</a>
+    {% endif %}
     <a href="/notices" class="btn">Open Notices</a>
   </div>
 </div>

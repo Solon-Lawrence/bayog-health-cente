@@ -90,12 +90,14 @@
                 <option value="{{ p }}" {{ 'selected' if patient.address == p }}>{{ p }}</option>
               {% endfor %}
             </select>
-            <label for="u_pg">Priority Group</label>
-            <select id="u_pg" name="priority_group">
-              {% for pg in priority_groups %}
-                <option value="{{ pg }}" {{ 'selected' if (patient.priority_group or 'General') == pg }}>{{ pg }}</option>
-              {% endfor %}
-            </select>
+            {% if is_clinical_user %}
+              <label for="u_pg">Priority Group</label>
+              <select id="u_pg" name="priority_group">
+                {% for pg in priority_groups %}
+                  <option value="{{ pg }}" {{ 'selected' if (patient.priority_group or 'General') == pg }}>{{ pg }}</option>
+                {% endfor %}
+              </select>
+            {% endif %}
             <label for="u_household">Household (Optional)</label>
             <select id="u_household" name="household_id">
               <option value="">-- None / Not linked --</option>
@@ -103,8 +105,10 @@
                 <option value="{{ h.id }}" {{ 'selected' if patient.household_id == h.id }}>{{ h.household_no }} - {{ h.head_name }}</option>
               {% endfor %}
             </select>
-            <label for="u_allergies">Known Allergies</label>
-            <input type="text" id="u_allergies" name="allergies" value="{{ patient.allergies or '' }}" maxlength="255" placeholder="Leave blank if none">
+            {% if is_clinical_user %}
+              <label for="u_allergies">Known Allergies</label>
+              <input type="text" id="u_allergies" name="allergies" value="{{ patient.allergies or '' }}" maxlength="255" placeholder="Leave blank if none">
+            {% endif %}
             <div class="grid-2">
               <div>
                 <label for="u_contact">Contact</label>
@@ -122,7 +126,11 @@
 
       <div class="card">
         <h3 style="margin-top:0;">Record Walk-In Clinical Visit</h3>
-        {% if patient.verification_status != 'Verified' %}
+        {% if not is_clinical_user %}
+          <div style="background:#eef6f4; color:#2b4c42; border-left:4px solid #1b7a65; padding:10px 14px; border-radius:8px; font-size:13px;">
+            <strong>Clinical Provider Only:</strong> Recording vital signs, diagnoses, and treatments requires a <strong>Nurse</strong> or <strong>Admin</strong> account.
+          </div>
+        {% elif patient.verification_status != 'Verified' %}
           <div style="background:#fff3cd; color:#856404; border-left:4px solid #f0ad4e; padding:10px 14px; border-radius:8px; font-size:13px;">
             Visits can only be recorded for <strong>Verified</strong> patients. Current status: <strong>{{ patient.verification_status }}</strong>.
             Approve and verify this resident above before logging clinical visits.

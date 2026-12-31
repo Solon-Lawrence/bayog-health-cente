@@ -240,6 +240,7 @@ def _create_base_tables_mysql(conn) -> None:
         CREATE TABLE IF NOT EXISTS `staff_codes` (
           `id` int(11) NOT NULL AUTO_INCREMENT,
           `code` varchar(30) NOT NULL,
+          `role` varchar(20) NOT NULL DEFAULT 'BHW',
           `is_used` tinyint(1) NOT NULL DEFAULT 0,
           `used_by` varchar(50) DEFAULT NULL,
           `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
@@ -382,6 +383,7 @@ def _create_base_tables_sqlite(conn) -> None:
         CREATE TABLE IF NOT EXISTS staff_codes (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           code VARCHAR(30) NOT NULL UNIQUE,
+          role VARCHAR(20) NOT NULL DEFAULT 'BHW',
           is_used INTEGER NOT NULL DEFAULT 0,
           used_by VARCHAR(50) DEFAULT NULL,
           created_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -532,6 +534,15 @@ def _run_migrations(conn) -> None:
     ]
     for col, my_def, sq_def in notice_migrations:
         _add_column_if_missing(conn, "notices", col, my_def, sq_def)
+
+    # 4. staff_codes role column
+    _add_column_if_missing(
+        conn,
+        "staff_codes",
+        "role",
+        "VARCHAR(20) NOT NULL DEFAULT 'BHW'",
+        "VARCHAR(20) NOT NULL DEFAULT 'BHW'",
+    )
 
     # On existing MySQL DBs where notices.household_id was NOT NULL, allow NULL
     # so verified patients without a household_id can also receive notices while

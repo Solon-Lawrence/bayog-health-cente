@@ -20,20 +20,33 @@
 <!-- One-Time Staff Signup Codes -->
 <div class="card">
   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-    <h3 style="margin:0;">One-Time Staff Signup Codes</h3>
-    <form method="post" action="/admin/staff" style="margin:0;">
+    <div>
+      <h3 style="margin:0;">One-Time Staff Signup Codes</h3>
+      <p style="margin:2px 0 0; font-size:12.5px; color:#666;">Choose the role before generating a code — the new staff account automatically receives that role on signup.</p>
+    </div>
+    <form method="post" action="/admin/staff" style="margin:0; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
       <input type="hidden" name="action" value="generate_code">
+      <select name="role" style="margin:0; width:170px;" aria-label="Role for new code">
+        <option value="BHW">BHW (Front Desk)</option>
+        <option value="Nurse">Nurse (Clinical)</option>
+        <option value="Admin">Admin (Full Access)</option>
+      </select>
       <button type="submit">+ Generate New Code</button>
     </form>
   </div>
   {% if codes %}
     <table>
       <tr>
-        <th>Code</th><th>Status</th><th>Used By</th><th>Created</th>
+        <th>Code</th><th>Assigned Role</th><th>Status</th><th>Used By</th><th>Created</th>
       </tr>
       {% for c in codes %}
       <tr>
         <td><strong>{{ c.code }}</strong></td>
+        <td>
+          <span class="badge {{ 'badge-purple' if c.role == 'Admin' else ('badge-green' if c.role == 'Nurse' else 'badge-blue') }}">
+            {{ c.role }}
+          </span>
+        </td>
         <td>
           {% if c.is_used %}
             <span class="badge badge-red">Used</span>
@@ -47,7 +60,7 @@
       {% endfor %}
     </table>
   {% else %}
-    <p style="color:#666;">No codes generated yet. Click <strong>+ Generate New Code</strong> to create one.</p>
+    <p style="color:#666;">No codes generated yet. Choose a role and click <strong>+ Generate New Code</strong> to create one.</p>
   {% endif %}
 </div>
 
@@ -66,9 +79,21 @@
           <td>{{ u.username }}</td>
           <td>{{ u.email or '—' }}</td>
           <td>{{ u.phone or '—' }}</td>
-          <td><span class="badge {{ 'badge-purple' if u.role == 'Admin' else 'badge-blue' }}">{{ u.role }}</span></td>
           <td>
+            <span class="badge {{ 'badge-purple' if u.role == 'Admin' else ('badge-green' if u.role == 'Nurse' else 'badge-blue') }}">{{ u.role }}</span>
+          </td>
+          <td style="white-space:nowrap;">
             {% if u.id != session.get('user_id') %}
+              <form method="post" action="/admin/staff" style="display:inline-flex; gap:4px; align-items:center; margin-right:6px;">
+                <input type="hidden" name="user_id" value="{{ u.id }}">
+                <input type="hidden" name="action" value="change_role">
+                <select name="role" style="margin:0; width:96px; padding:4px 6px; font-size:12px;">
+                  {% for r in staff_roles %}
+                    <option value="{{ r }}" {{ 'selected' if u.role == r }}>{{ r }}</option>
+                  {% endfor %}
+                </select>
+                <button class="btn-sm btn-blue" type="submit">Set Role</button>
+              </form>
               <form method="post" action="/admin/staff" style="display:inline;"
                     data-confirm-msg="Deactivate {{ u.full_name }}?"
                     onsubmit="return confirmStaffAction(this);">
@@ -127,6 +152,25 @@
   {% else %}
     <p>No deactivated accounts found{% if q %} for "{{ q }}"{% endif %}.</p>
   {% endif %}
+</div>
+
+<!-- Role Permissions Reference -->
+<div class="card">
+  <h3 style="margin-top:0; color:#123d32;">Role Permissions Overview</h3>
+  <div class="grid-3" style="font-size:13px;">
+    <div style="background:#f7f3fc; border:1px solid #dfd0f7; border-radius:8px; padding:12px;">
+      <span class="badge badge-purple" style="margin-bottom:6px;">Admin</span>
+      <p style="margin:4px 0 0; color:#444;">Full access: manage staff &amp; role codes, cancel schedules, bulk import/export CSV/Excel, plus all Nurse &amp; BHW capabilities.</p>
+    </div>
+    <div style="background:#eef8f3; border:1px solid #c3e6d4; border-radius:8px; padding:12px;">
+      <span class="badge badge-green" style="margin-bottom:6px;">Nurse (Clinical)</span>
+      <p style="margin:4px 0 0; color:#444;">Record walk-in visits, complete check-ups (vitals, diagnosis, treatment, follow-up), edit clinical profiles/allergies, create &amp; edit schedules, plus all BHW capabilities.</p>
+    </div>
+    <div style="background:#eef6fc; border:1px solid #c6dff5; border-radius:8px; padding:12px;">
+      <span class="badge badge-blue" style="margin-bottom:6px;">BHW (Front Desk)</span>
+      <p style="margin:4px 0 0; color:#444;">Verify/reject pending residents, manage households, prepare/email/print notices, add patients to queue, check in arriving patients, mark No-Show, and send follow-up reminders.</p>
+    </div>
+  </div>
 </div>
 
 <script>

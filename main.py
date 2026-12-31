@@ -127,11 +127,13 @@ app = FastAPI(
     title="Barangay Bayog Health Center System",
     description=(
         "Clinical, scheduling, resident verification, check-up queue, and notice management "
-        "API for Barangay Bayog Health Center. Protected endpoints require an active staff "
-        "session or HTTP Basic authentication."
+        "system for Barangay Bayog Health Center."
     ),
     version="2.1.0",
     lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 
 app.add_middleware(
@@ -141,12 +143,7 @@ app.add_middleware(
     https_only=False,
 )
 
-CACHEABLE_STATIC_PREFIXES = (
-    "/static",
-    "/docs",
-    "/redoc",
-    "/openapi.json",
-)
+CACHEABLE_STATIC_PREFIXES = ("/static",)
 
 
 @app.middleware("http")
@@ -397,6 +394,26 @@ def get_pending_patient_count() -> int:
         return 0
 
 
+STAFF_ROLES = ("Admin", "Nurse", "BHW")
+
+
+def normalize_role(role: Optional[str]) -> str:
+    val = (role or "").strip().lower()
+    if val == "admin":
+        return "Admin"
+    if val in ("nurse", "doctor", "midwife", "clinical"):
+        return "Nurse"
+    return "BHW"
+
+
+def is_admin_role(role: Optional[str]) -> bool:
+    return normalize_role(role) == "Admin"
+
+
+def is_clinical_role(role: Optional[str]) -> bool:
+    return normalize_role(role) in ("Admin", "Nurse")
+
+
 def render(
     request: Request,
     template_name: str,
@@ -405,9 +422,14 @@ def render(
     status_code: int = 200,
 ) -> HTMLResponse:
     d = date.today()
+    sess_role = normalize_role(request.session.get("role")) if request.session.get("user_id") else ""
     ctx: Dict[str, Any] = {
         "request": request,
         "session": request.session,
+        "user_role": sess_role,
+        "is_admin_user": is_admin_role(sess_role),
+        "is_clinical_user": is_clinical_role(sess_role),
+        "staff_roles": STAFF_ROLES,
         "today_text": f"{d.strftime('%A')}, {d.strftime('%B')} {d.day}, {d.year}",
         "today_iso": d.isoformat(),
         "flashes": pop_flashes(request),
@@ -464,7 +486,8 @@ def get_session_user(request: Request) -> Optional[Dict[str, Any]]:
         request.session.clear()
         return None
     request.session["full_name"] = u["full_name"]
-    request.session["role"] = u["role"]
+    request.session["role"] = normalize_role(u["role"])
+    u["role"] = normalize_role(u["role"])
     return u
 
 
@@ -485,8 +508,18 @@ def require_html_admin(request: Request) -> Tuple[Optional[Dict[str, Any]], Opti
     u, resp = require_html_user(request)
     if resp is not None:
         return None, resp
-    if (u["role"] or "").lower() != "admin":
+    if not is_admin_role(u["role"]):
         flash(request, "Admin access only.", "error")
+        return None, RedirectResponse("/dashboard", status_code=303)
+    return u, None
+
+
+def require_html_clinical(request: Request) -> Tuple[Optional[Dict[str, Any]], Optional[Response]]:
+    u, resp = require_html_user(request)
+    if resp is not None:
+        return None, resp
+    if not is_clinical_role(u["role"]):
+        flash(request, "Clinical access only (Nurse or Admin role required).", "error")
         return None, RedirectResponse("/dashboard", status_code=303)
     return u, None
 
@@ -526,7 +559,7 @@ def require_api_user(
 def require_api_admin(
     current_user: Dict[str, Any] = Depends(require_api_user),
 ) -> Dict[str, Any]:
-    if (current_user.get("role") or "").strip().lower() != "admin":
+    if not is_admin_role(current_user.get("role")):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin role is required for this action.",
@@ -534,10 +567,25 @@ def require_api_admin(
     return current_user
 
 
+def require_api_clinical(
+    current_user: Dict[str, Any] = Depends(require_api_user),
+) -> Dict[str, Any]:
+    if not is_clinical_role(current_user.get("role")):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Clinical role (Nurse or Admin) is required for this action.",
+        )
+    return current_user
+
+
 # ---------- Email & SMS Helpers ----------
 def _gmail_credentials() -> Tuple[str, str]:
     sender = os.getenv("BAYOG_GMAIL_SENDER", GMAIL_SENDER).strip()
-    app_pw = os.getenv("BAYOG_GMAIL_APP_PASSWORD", GMAIL_APP_PASSWORD).strip()
+    raw_pw = os.getenv("BAYOG_GMAIL_APP_PASSWORD", GMAIL_APP_PASSWORD).strip()
+    # Google displays App Passwords grouped with spaces/dashes; strip them for SMTP login
+    app_pw = re.sub(r"[\s\-]+", "", raw_pw)
+    if sender.lower() == "your-health-center@gmail.com" or app_pw.lower() == "xxxxxxxxxxxxxxxx":
+        return "", ""
     return sender, app_pw
 
 
@@ -1150,7 +1198,7 @@ def login_post(
         request.session.clear()
         request.session["user_id"] = user["id"]
         request.session["full_name"] = user["full_name"]
-        request.session["role"] = user["role"]
+        request.session["role"] = normalize_role(user["role"])
         return RedirectResponse("/dashboard", status_code=303)
 
     _rate_limiter.record("login_fail", ip, window_seconds=300)
@@ -1207,7 +1255,7 @@ def register_post(
         "phone": phone_norm or phone_raw,
     }
     code_row = (
-        query("SELECT id, is_used FROM staff_codes WHERE code = %s", (staff_code,), one=True)
+        query("SELECT id, role, is_used FROM staff_codes WHERE code = %s", (staff_code,), one=True)
         if staff_code
         else None
     )
@@ -1251,16 +1299,24 @@ def register_post(
         if claimed == 0:
             error = "Invalid or already used Staff Code. Please ask the Admin for a new code."
         else:
+            assigned_role = normalize_role(code_row.get("role"))
             try:
                 run(
                     "INSERT INTO users (username, password, full_name, email, phone, status, role) "
-                    "VALUES (%s, %s, %s, %s, %s, 'Active', 'Staff')",
-                    (username[:50], make_password(password), full_name[:100], email[:100], phone_norm[:20]),
+                    "VALUES (%s, %s, %s, %s, %s, 'Active', %s)",
+                    (
+                        username[:50],
+                        make_password(password),
+                        full_name[:100],
+                        email[:100],
+                        phone_norm[:20],
+                        assigned_role,
+                    ),
                 )
                 return render(
                     request,
                     "login.html",
-                    {"success": "Account created! You can now sign in.", "mode": "login"},
+                    {"success": f"Account created with role '{assigned_role}'! You can now sign in.", "mode": "login"},
                 )
             except Exception:
                 # Roll back code claim if user insert fails
@@ -2350,6 +2406,8 @@ def patient_verify_post(
             )
         if em_queued:
             parts.append(f"({em_note}.)")
+        else:
+            parts.append(f"(email not sent: {em_note}.)")
         flash(request, " ".join(parts), "msg")
     return RedirectResponse(f"/patients?status={safe_next}", status_code=303)
 
@@ -2424,8 +2482,13 @@ def patient_update_post(
         return RedirectResponse("/patients", status_code=303)
 
     addr = normalize_purok_address(purok) if purok.strip() else (patient.get("address") or "")
-    pg_clean = priority_group.strip() or "General"
-    allergies_clean = allergies.replace("\x00", "").strip()[:255] or None
+    # Only clinical providers (Nurse/Admin) can modify clinical fields (priority_group, allergies)
+    if is_clinical_role(u["role"]):
+        pg_clean = priority_group.strip() or "General"
+        allergies_clean = allergies.replace("\x00", "").strip()[:255] or None
+    else:
+        pg_clean = patient.get("priority_group") or "General"
+        allergies_clean = patient.get("allergies")
     contact_raw = contact.replace("\x00", "").strip()
     existing_contact = (patient.get("contact") or "").strip()
     if not contact_raw:
@@ -2477,6 +2540,9 @@ def patient_view_get(request: Request, pid: int):
     u, resp = require_html_user(request)
     if resp:
         return resp
+    if not is_clinical_role(u["role"]):
+        flash(request, "Clinical access only: only a Nurse or Admin can record clinical visits.", "error")
+        return RedirectResponse(f"/patients/{pid}", status_code=303)
     patient = _fetch_patient_with_household(pid)
     if not patient:
         return render(
@@ -2530,6 +2596,9 @@ def patient_view_post(
     u, resp = require_html_user(request)
     if resp:
         return resp
+    if not is_clinical_role(u["role"]):
+        flash(request, "Clinical access only: only a Nurse or Admin can record clinical visits.", "error")
+        return RedirectResponse(f"/patients/{pid}", status_code=303)
     patient = _fetch_patient_with_household(pid)
     if not patient:
         return render(
@@ -2740,6 +2809,9 @@ def schedules_get(request: Request, edit: str = Query("")):
         return resp
     edit_id = safe_int(edit, 0)
     edit_row = query("SELECT * FROM schedules WHERE id = %s", (edit_id,), one=True) if _is_valid_id(edit_id) else None
+    if edit_row and not is_clinical_role(u["role"]):
+        flash(request, "Only a Nurse or Admin can edit schedules.", "error")
+        return RedirectResponse("/schedules", status_code=303)
     if edit_row and edit_row.get("status") == "Cancelled":
         flash(request, "Cancelled schedules cannot be edited.", "error")
         return RedirectResponse("/schedules", status_code=303)
@@ -2770,6 +2842,9 @@ def schedules_post(
     sid = safe_int(id, 0)
 
     if action == "cancel":
+        if not is_admin_role(u["role"]):
+            flash(request, "Admin access only: only the Admin can cancel schedules.", "error")
+            return RedirectResponse("/schedules", status_code=303)
         existing = query("SELECT * FROM schedules WHERE id = %s", (sid,), one=True) if _is_valid_id(sid) else None
         if not existing:
             flash(request, "Schedule not found.", "error")
@@ -2790,6 +2865,10 @@ def schedules_post(
                 )
             else:
                 flash(request, "Schedule cancelled.", "msg")
+        return RedirectResponse("/schedules", status_code=303)
+
+    if not is_clinical_role(u["role"]):
+        flash(request, "Clinical access only: only a Nurse or Admin can create or edit schedules.", "error")
         return RedirectResponse("/schedules", status_code=303)
 
     existing_for_update = None
@@ -3278,6 +3357,9 @@ def schedule_queue_complete(
     u, resp = require_html_user(request)
     if resp:
         return resp
+    if not is_clinical_role(u["role"]):
+        flash(request, "Clinical access only: only a Nurse or Admin can complete check-ups and record diagnoses.", "error")
+        return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
     schedule = query("SELECT * FROM schedules WHERE id = %s", (sid,), one=True) if _is_valid_id(sid) else None
     if not schedule:
@@ -3819,7 +3901,7 @@ def _normalize_import_sex(raw: str) -> str:
 
 @app.get("/import", response_class=HTMLResponse, include_in_schema=False)
 def import_get(request: Request):
-    u, resp = require_html_user(request)
+    u, resp = require_html_admin(request)
     if resp:
         return resp
     return render(request, "import.html", {"error": "", "result": None}, active_page="import")
@@ -3831,7 +3913,7 @@ async def import_post(
     type: str = Form(""),
     file: Optional[UploadFile] = File(None),
 ):
-    u, resp = require_html_user(request)
+    u, resp = require_html_admin(request)
     if resp:
         return resp
 
@@ -3999,7 +4081,7 @@ def _csv_safe(v: Any) -> str:
 
 @app.get("/import/template/{kind}", include_in_schema=False)
 def import_template_csv(request: Request, kind: str):
-    u, resp = require_html_user(request)
+    u, resp = require_html_admin(request)
     if resp:
         return resp
     if kind == "households":
@@ -4029,7 +4111,7 @@ def import_template_csv(request: Request, kind: str):
 
 @app.get("/export/{kind}", include_in_schema=False)
 def export_csv(request: Request, kind: str):
-    u, resp = require_html_user(request)
+    u, resp = require_html_admin(request)
     if resp:
         return resp
     if kind == "monthly-summary":
@@ -4197,7 +4279,13 @@ def manage_staff_get(request: Request, q: str = Query("")):
             "SELECT id, full_name, username, email, phone, role, status, archived_at FROM users "
             "WHERE LOWER(status) != 'active' ORDER BY archived_at DESC, full_name"
         )
-    codes = query("SELECT id, code, is_used, used_by, created_at FROM staff_codes ORDER BY created_at DESC LIMIT 20")
+    codes = query("SELECT id, code, role, is_used, used_by, created_at FROM staff_codes ORDER BY created_at DESC LIMIT 20")
+    for s in active_staff:
+        s["role"] = normalize_role(s.get("role"))
+    for s in archived_staff:
+        s["role"] = normalize_role(s.get("role"))
+    for c in codes:
+        c["role"] = normalize_role(c.get("role"))
     return render(
         request,
         "manage_staff.html",
@@ -4216,6 +4304,7 @@ def manage_staff_post(
     request: Request,
     action: str = Form(""),
     user_id: str = Form("0"),
+    role: str = Form("BHW"),
 ):
     u, resp = require_html_admin(request)
     if resp:
@@ -4223,9 +4312,10 @@ def manage_staff_post(
 
     uid = safe_int(user_id, 0)
     if action == "generate_code":
+        code_role = normalize_role(role)
         new_code = "BYG-" + secrets.token_hex(3).upper()
-        insert("INSERT INTO staff_codes (code) VALUES (%s)", (new_code,))
-        flash(request, f"New one-time Staff Code generated: {new_code}", "msg")
+        insert("INSERT INTO staff_codes (code, role) VALUES (%s, %s)", (new_code, code_role))
+        flash(request, f"New one-time {code_role} Staff Code generated: {new_code}", "msg")
         return RedirectResponse("/admin/staff", status_code=303)
 
     target = query("SELECT id, full_name, role, status FROM users WHERE id = %s", (uid,), one=True) if _is_valid_id(uid) else None
@@ -4233,11 +4323,18 @@ def manage_staff_post(
         flash(request, "Target staff account not found.", "error")
         return RedirectResponse("/admin/staff", status_code=303)
 
-    is_target_admin = (target.get("role") or "").strip().lower() == "admin"
+    is_target_admin = is_admin_role(target.get("role"))
     is_target_active = (target.get("status") or "").strip().lower() == "active"
 
-    if uid == u["id"] and action in ("deactivate", "delete"):
-        flash(request, "You cannot deactivate or delete your own Admin account.", "error")
+    if uid == u["id"] and action in ("deactivate", "delete", "change_role"):
+        flash(request, "You cannot change the role of, deactivate, or delete your own Admin account.", "error")
+    elif action == "change_role":
+        new_role = normalize_role(role)
+        if is_target_admin and is_target_active and new_role != "Admin" and _count_active_admins() <= 1:
+            flash(request, "Cannot demote the last active Admin account.", "error")
+        else:
+            run("UPDATE users SET role = %s WHERE id = %s", (new_role, uid))
+            flash(request, f"Updated role for '{target['full_name']}' to {new_role}.", "msg")
     elif action == "deactivate":
         if is_target_admin and is_target_active and _count_active_admins() <= 1:
             flash(request, "Cannot deactivate the last active Admin account.", "error")
@@ -4742,7 +4839,7 @@ def api_verify_patient(
 def api_create_patient_visit(
     payload: VisitCreateRequest,
     patient_id: int = FastAPIPath(..., ge=1, le=MAX_DB_INT),
-    current_user: Dict[str, Any] = Depends(require_api_user),
+    current_user: Dict[str, Any] = Depends(require_api_clinical),
 ):
     patient = query(
         "SELECT id, full_name, birthdate, verification_status FROM patients WHERE id = %s",
@@ -4853,7 +4950,7 @@ def api_list_schedules(
 )
 def api_create_schedule(
     payload: ScheduleCreateRequest,
-    _current_user: Dict[str, Any] = Depends(require_api_user),
+    _current_user: Dict[str, Any] = Depends(require_api_clinical),
 ):
     dup_sched = query(
         "SELECT id FROM schedules WHERE status = 'Active' AND LOWER(service) = LOWER(%s) "
@@ -4966,7 +5063,7 @@ def api_complete_schedule_checkup(
     background_tasks: BackgroundTasks,
     schedule_id: int = FastAPIPath(..., ge=1, le=MAX_DB_INT),
     patient_id: int = FastAPIPath(..., ge=1, le=MAX_DB_INT),
-    current_user: Dict[str, Any] = Depends(require_api_user),
+    current_user: Dict[str, Any] = Depends(require_api_clinical),
 ):
     schedule = query("SELECT * FROM schedules WHERE id = %s", (schedule_id,), one=True)
     if not schedule:
@@ -5109,5 +5206,4 @@ if __name__ == "__main__":
     import uvicorn
 
     print("Starting Barangay Bayog Health Center (FastAPI) at http://localhost:8000")
-    print("Swagger UI available at http://localhost:8000/docs")
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=False)
