@@ -81,6 +81,74 @@
   </div>
 </div>
 
+<!-- Upcoming & Overdue Clinical Follow-Ups -->
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+    <div>
+      <h3 style="margin:0; color:#123d32;">Clinical Follow-Ups Due (Past 7 Days &amp; Next 7 Days)</h3>
+      <p style="margin:2px 0 0; font-size:12.5px; color:#666;">Track patients scheduled for prenatal, vaccination, or chronic-care follow-ups and send one-click email reminders.</p>
+    </div>
+    <span class="badge {{ 'badge-amber' if followups else 'badge-gray' }}">{{ followups|length }} Due</span>
+  </div>
+  {% if followups %}
+    <div style="overflow-x:auto;">
+      <table>
+        <tr>
+          <th>Follow-Up Date</th>
+          <th>Patient &amp; Priority</th>
+          <th>Previous Visit / Reason</th>
+          <th>Contact / Email</th>
+          <th class="no-print">Reminder</th>
+        </tr>
+        {% for f in followups %}
+          <tr>
+            <td style="white-space:nowrap;">
+              <strong>{{ f.follow_up_date|longdate }}</strong><br>
+              {% if f.is_overdue %}
+                <span class="badge badge-red">Overdue</span>
+              {% elif f.is_today %}
+                <span class="badge badge-amber">Due Today</span>
+              {% else %}
+                <span class="badge badge-blue">Upcoming</span>
+              {% endif %}
+            </td>
+            <td>
+              <a href="/patients/{{ f.patient_id }}" style="color:#1b7a65; font-weight:600; text-decoration:none;">{{ f.full_name }}</a>
+              <div style="margin-top:3px;">
+                <span class="badge {{ 'badge-purple' if f.priority_group != 'General' else 'badge-gray' }}">{{ f.priority_group }}</span>
+              </div>
+            </td>
+            <td>
+              {{ f.reason }}
+              {% if f.attending_provider %}<br><small style="color:#666;">{{ f.attending_provider }}</small>{% endif %}
+            </td>
+            <td style="font-size:12.5px;">
+              <div>{{ f.contact or '—' }}</div>
+              {% if f.email %}<small style="color:#1b7a65;">{{ f.email }}</small>{% else %}<small style="color:#888;"><em>No email</em></small>{% endif %}
+            </td>
+            <td class="no-print" style="white-space:nowrap;">
+              {% if f.email %}
+                <form method="POST" action="/visits/{{ f.visit_id }}/remind-followup" style="margin:0; display:inline;">
+                  <button type="submit" class="btn-sm {{ 'btn-gray' if f.followup_reminded_at else 'btn-blue' }}">
+                    {{ 'Resend Reminder' if f.followup_reminded_at else 'Send Reminder' }}
+                  </button>
+                </form>
+                {% if f.followup_reminded_at %}
+                  <div style="font-size:11px; color:#115c3c; margin-top:3px;">Reminded ✓</div>
+                {% endif %}
+              {% else %}
+                <span class="badge badge-gray">Call / BHW</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </table>
+    </div>
+  {% else %}
+    <p style="margin:6px 0 0; font-size:13.5px; color:#666;">No clinical follow-ups due within the next 7 days.</p>
+  {% endif %}
+</div>
+
 <!-- Automated Daily & Monthly Clinical Summaries -->
 {% if summaries %}
 <div class="card">

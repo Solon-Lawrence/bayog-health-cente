@@ -209,6 +209,17 @@
         </div>
       </div>
 
+      <div style="background:#f4f8f7; border:1px solid #d5e6e1; border-radius:8px; padding:10px 12px; margin:6px 0 12px; font-size:12.5px;">
+        <label style="display:flex; align-items:center; gap:8px; margin:0 0 6px; cursor:pointer; font-weight:500;">
+          <input type="checkbox" id="m_send_email" name="send_summary_email" value="1" checked>
+          <span>Email digital check-up &amp; follow-up summary to patient (if email on file)</span>
+        </label>
+        <label style="display:flex; align-items:center; gap:8px; margin:0; cursor:pointer; font-weight:400; color:#555;">
+          <input type="checkbox" id="m_inc_details" name="include_clinical_details" value="1">
+          <span>Include diagnosis &amp; treatment details in email (kept private under RA 10173 by default)</span>
+        </label>
+      </div>
+
       <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:6px;">
         <button type="button" class="btn-gray" onclick="closeCompleteModal()">Cancel</button>
         <button type="submit">Mark as Done &amp; Save Visit</button>
@@ -262,6 +273,8 @@
     document.getElementById("m_treatment").value = "";
     document.getElementById("m_disposition").value = "Treated & Discharged";
     document.getElementById("m_followup").value = "";
+    document.getElementById("m_send_email").checked = true;
+    document.getElementById("m_inc_details").checked = false;
     document.getElementById("completeModal").classList.add("open");
   }
 

@@ -98,7 +98,10 @@
         <p>Public Resident Registration &amp; Upcoming Community Health Services</p>
       </div>
     </div>
-    <a href="/login" class="staff-link">Staff / Admin Login →</a>
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+      <a href="/resident-status" class="staff-link">Check Registration Status →</a>
+      <a href="/login" class="staff-link">Staff / Admin Login →</a>
+    </div>
   </header>
 
   <main class="container">
@@ -172,6 +175,21 @@
           * Please provide at least a <strong>Contact Number</strong> or an <strong>Email Address</strong> so we can reach you for health notices.
         </p>
 
+        {% if upcoming_schedules %}
+          <label for="preferred_schedule_id">Interested Upcoming Health Service (Optional)</label>
+          <select id="preferred_schedule_id" name="preferred_schedule_id">
+            <option value="">-- General Registration (No specific service yet) --</option>
+            {% for s in upcoming_schedules %}
+              <option value="{{ s.id }}" {{ 'selected' if fd.get('preferred_schedule_id')|string == s.id|string }}>
+                {{ s.service }} — {{ s.sched_date|longdate }} ({{ s.sched_time|t12 }})
+              </option>
+            {% endfor %}
+          </select>
+          <p style="margin:-8px 0 12px; font-size:11.5px; color:#556b65;">
+            If you choose a service, staff will automatically place you in its check-up queue once your registration is approved.
+          </p>
+        {% endif %}
+
         <label class="consent-box">
           <input type="checkbox" name="consent" value="1" {{ 'checked' if fd.get('consent') }} required>
           <span>I consent to Barangay Bayog Health Center storing my health registration details under <strong>RA 10173 (Data Privacy Act)</strong>.</span>
@@ -179,6 +197,9 @@
 
         <button type="submit" class="btn-submit">Submit Resident Registration</button>
       </form>
+      <p style="margin:14px 0 0; text-align:center; font-size:13px; color:#555;">
+        Already registered? <a href="/resident-status" style="color:#1b7a65; font-weight:600; text-decoration:none;">Check your verification status →</a>
+      </p>
     </section>
 
     <!-- Upcoming Health Services (Read-Only) -->

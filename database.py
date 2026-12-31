@@ -261,6 +261,7 @@ def _create_base_tables_mysql(conn) -> None:
           `priority_group` varchar(50) NOT NULL DEFAULT 'General',
           `allergies` varchar(255) DEFAULT NULL,
           `rejection_reason` varchar(255) DEFAULT NULL,
+          `preferred_schedule_id` int(11) DEFAULT NULL,
           PRIMARY KEY (`id`),
           UNIQUE KEY `full_name` (`full_name`,`birthdate`),
           KEY `household_id` (`household_id`),
@@ -294,6 +295,7 @@ def _create_base_tables_mysql(conn) -> None:
           `treatment` text DEFAULT NULL,
           `disposition` varchar(50) DEFAULT 'Treated & Discharged',
           `follow_up_date` date DEFAULT NULL,
+          `followup_reminded_at` datetime DEFAULT NULL,
           PRIMARY KEY (`id`),
           KEY `patient_id` (`patient_id`),
           KEY `schedule_id` (`schedule_id`),
@@ -399,6 +401,7 @@ def _create_base_tables_sqlite(conn) -> None:
           priority_group VARCHAR(50) NOT NULL DEFAULT 'General',
           allergies VARCHAR(255) DEFAULT NULL,
           rejection_reason VARCHAR(255) DEFAULT NULL,
+          preferred_schedule_id INTEGER DEFAULT NULL,
           UNIQUE (full_name, birthdate),
           FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE SET NULL
         )
@@ -429,6 +432,7 @@ def _create_base_tables_sqlite(conn) -> None:
           treatment TEXT DEFAULT NULL,
           disposition VARCHAR(50) DEFAULT 'Treated & Discharged',
           follow_up_date DATE DEFAULT NULL,
+          followup_reminded_at DATETIME DEFAULT NULL,
           FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE,
           FOREIGN KEY (schedule_id) REFERENCES schedules(id) ON DELETE SET NULL
         )
@@ -489,6 +493,7 @@ def _run_migrations(conn) -> None:
         ),
         ("allergies", "VARCHAR(255) DEFAULT NULL", "VARCHAR(255) DEFAULT NULL"),
         ("rejection_reason", "VARCHAR(255) DEFAULT NULL", "VARCHAR(255) DEFAULT NULL"),
+        ("preferred_schedule_id", "INT(11) DEFAULT NULL", "INTEGER DEFAULT NULL"),
     ]
     for col, my_def, sq_def in patient_migrations:
         _add_column_if_missing(conn, "patients", col, my_def, sq_def)
@@ -508,6 +513,7 @@ def _run_migrations(conn) -> None:
             "VARCHAR(50) DEFAULT 'Treated & Discharged'",
         ),
         ("follow_up_date", "DATE DEFAULT NULL", "DATE DEFAULT NULL"),
+        ("followup_reminded_at", "DATETIME DEFAULT NULL", "DATETIME DEFAULT NULL"),
     ]
     for col, my_def, sq_def in visit_migrations:
         _add_column_if_missing(conn, "visits", col, my_def, sq_def)

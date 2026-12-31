@@ -131,6 +131,9 @@
                 {% if r.allergies %}
                   <span class="allergy-tag" title="Allergies: {{ r.allergies }}">Allergy: {{ r.allergies }}</span>
                 {% endif %}
+                {% if status_filter == 'Pending' and r.preferred_service %}
+                  <span class="badge badge-blue" title="Auto-queued on approval">Requested: {{ r.preferred_service }}</span>
+                {% endif %}
               </div>
             </td>
             <td>
@@ -154,6 +157,7 @@
                 <button type="button" class="btn-sm btn-red"
                         data-pid="{{ r.id }}"
                         data-name="{{ r.full_name }}"
+                        data-email="{{ r.email or '' }}"
                         onclick="openRejectModal(this)">
                   Reject
                 </button>
@@ -191,6 +195,7 @@
     <p style="font-size:13.5px; color:#555; margin-top:0;">
       Rejecting registration for: <strong id="rejectPatientName"></strong>
     </p>
+    <p id="rejectEmailHint" style="font-size:12px; color:#1b7a65; background:#eef7f5; padding:8px 10px; border-radius:6px; margin-top:0;"></p>
     <form id="rejectForm" method="POST" action="">
       <input type="hidden" name="next_status" value="Pending">
       <label for="rejection_reason">Rejection Reason (Optional)</label>
@@ -207,7 +212,18 @@
   function openRejectModal(btn) {
     var pid = btn.getAttribute("data-pid");
     var name = btn.getAttribute("data-name") || "";
+    var email = (btn.getAttribute("data-email") || "").trim();
     document.getElementById("rejectPatientName").textContent = name;
+    var hint = document.getElementById("rejectEmailHint");
+    if (email) {
+      hint.textContent = "An automatic rejection notice (with the reason below) will be emailed to " + email + " if Gmail SMTP is configured.";
+      hint.style.color = "#1b7a65";
+      hint.style.background = "#eef7f5";
+    } else {
+      hint.textContent = "No email address on file for this resident — notify them via contact number or in person.";
+      hint.style.color = "#856404";
+      hint.style.background = "#fff3cd";
+    }
     document.getElementById("rejectForm").action = "/patients/" + pid + "/reject";
     document.getElementById("rejection_reason").value = "";
     document.getElementById("rejectModal").classList.add("open");

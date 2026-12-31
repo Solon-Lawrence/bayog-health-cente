@@ -58,6 +58,7 @@ from models import (
     PatientCreateRequest,
     PatientVerifyRequest,
     PublicResidentRegisterRequest,
+    PublicStatusLookupRequest,
     ScheduleCreateRequest,
     VisitCreateRequest,
     is_valid_contact,
@@ -577,6 +578,394 @@ def send_otp_sms(mobile_number: str, otp_code: str) -> None:
     }
     res = requests.post(url, data=payload, timeout=15)
     res.raise_for_status()
+
+
+def _send_single_email(to_email: str, subject: str, body: str, label: str = "Email") -> None:
+    """Send a single plain-text email via Gmail SMTP safely in a background task."""
+    sender, app_pw = _gmail_credentials()
+    if not sender or not app_pw or not is_valid_email(sender) or not is_valid_email(to_email):
+        return
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = formataddr(("Barangay Bayog Health Center", sender))
+    msg["To"] = to_email.strip()
+    msg.set_content(body)
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=15) as smtp:
+            smtp.login(sender, app_pw)
+            smtp.send_message(msg)
+    except Exception as exc:
+        print(f"[{label} Error]: {exc}")
+
+
+def _can_queue_email(to_email: Optional[str]) -> Tuple[bool, str]:
+    clean_email = (to_email or "").strip()
+    if not clean_email:
+        return False, "no email address on file"
+    if not is_valid_email(clean_email):
+        return False, "invalid email address on file"
+    sender, app_pw = _gmail_credentials()
+    if not sender or not app_pw or not is_valid_email(sender):
+        return False, "Gmail SMTP is not configured in .env"
+    return True, clean_email
+
+
+def _send_registration_received_email_background(
+    full_name: str, to_email: str, preferred_schedule: Optional[Dict[str, Any]] = None
+) -> None:
+    pref_line = ""
+    if preferred_schedule:
+        pref_line = (
+            f"Requested Health Service: {preferred_schedule['service']} "
+            f"({longdate(preferred_schedule['sched_date'])} at {t12(preferred_schedule['sched_time'])})\n"
+        )
+    body = (
+        f"Dear {full_name},\n\n"
+        "Thank you for registering online with Barangay Bayog Health Center.\n\n"
+        "Status: Pending Staff Verification\n"
+        f"{pref_line}\n"
+        "What happens next:\n"
+        "1. Our Barangay Health Workers (BHW) / clinic staff will verify your registration.\n"
+        "2. You will receive an email update once your registration is Approved or if we need additional info.\n"
+        "3. You can also check your status anytime on our Resident Status Lookup page.\n\n"
+        "Respectfully,\n"
+        "Barangay Bayog Health Center\n"
+        "Municipality of Bayog"
+    )
+    _send_single_email(
+        to_email,
+        "Barangay Bayog Health Center - Registration Received (Pending Verification)",
+        body,
+        label="Registration Received Email",
+    )
+
+
+def _send_approval_email_background(
+    full_name: str, to_email: str, queued_info: Optional[Dict[str, Any]] = None
+) -> None:
+    queue_block = ""
+    if queued_info:
+        queue_block = (
+            "\nYou have also been automatically added to your requested health service queue:\n"
+            f"- Service: {queued_info['service']}\n"
+            f"- Queue No.: #{int(queued_info['queue_no']):02d}\n"
+            f"- Date & Time: {longdate(queued_info['sched_date'])} at {t12(queued_info['sched_time'])}\n"
+            f"- Venue: {queued_info['place']}\n"
+        )
+    body = (
+        f"Dear {full_name},\n\n"
+        "Good news! Your online resident registration with Barangay Bayog Health Center "
+        "has been APPROVED and VERIFIED.\n"
+        f"{queue_block}\n"
+        "You are now eligible for Barangay Bayog Health Center check-up queues and official "
+        "health service announcements.\n\n"
+        "Please bring any previous health or vaccination cards when visiting the clinic.\n\n"
+        "Respectfully,\n"
+        "Barangay Bayog Health Center\n"
+        "Municipality of Bayog"
+    )
+    _send_single_email(
+        to_email,
+        "Barangay Bayog Health Center - Registration Approved (Verified)",
+        body,
+        label="Approval Email",
+    )
+
+
+def _queue_approval_email(
+    background_tasks: BackgroundTasks,
+    full_name: str,
+    email: Optional[str],
+    queued_info: Optional[Dict[str, Any]] = None,
+) -> Tuple[bool, str]:
+    ok, info = _can_queue_email(email)
+    if not ok:
+        return False, info
+    background_tasks.add_task(_send_approval_email_background, full_name, info, queued_info)
+    return True, f"approval email queued to {info}"
+
+
+def _send_rejection_email_background(
+    full_name: str, to_email: str, rejection_reason: Optional[str]
+) -> None:
+    reason_text = (rejection_reason or "").strip() or (
+        "Not specified. Please contact Barangay Bayog Health Center for more details."
+    )
+    body = (
+        f"Dear {full_name},\n\n"
+        "Thank you for registering online with Barangay Bayog Health Center.\n\n"
+        "After staff review, your registration could not be approved at this time.\n\n"
+        f"Reason: {reason_text}\n\n"
+        "What to do next:\n"
+        "- Please visit Barangay Bayog Health Center or contact our Barangay Health Workers (BHW) "
+        "with a valid ID or proof of residency in Brgy. Bayog so we can update and verify your record.\n\n"
+        "Respectfully,\n"
+        "Barangay Bayog Health Center\n"
+        "Municipality of Bayog"
+    )
+    _send_single_email(
+        to_email,
+        "Barangay Bayog Health Center - Resident Registration Update",
+        body,
+        label="Rejection Email",
+    )
+
+
+def _queue_rejection_email(
+    background_tasks: BackgroundTasks,
+    full_name: str,
+    email: Optional[str],
+    rejection_reason: Optional[str],
+) -> Tuple[bool, str]:
+    ok, info = _can_queue_email(email)
+    if not ok:
+        return False, info
+    background_tasks.add_task(_send_rejection_email_background, full_name, info, rejection_reason)
+    return True, f"rejection email queued to {info}"
+
+
+def _send_followup_reminder_email_background(
+    full_name: str,
+    to_email: str,
+    follow_up_date: str,
+    reason: str,
+    attending_provider: Optional[str],
+) -> None:
+    provider_text = attending_provider or "Barangay Bayog Health Center Staff"
+    body = (
+        f"Dear {full_name},\n\n"
+        "This is a friendly clinical follow-up reminder from Barangay Bayog Health Center.\n\n"
+        f"Scheduled Follow-Up Date: {longdate(follow_up_date)}\n"
+        f"Previous Visit / Service: {reason}\n"
+        f"Attending Provider: {provider_text}\n\n"
+        "Please visit Barangay Bayog Health Center on or near your follow-up date and bring "
+        "your previous check-up slip or health card.\n\n"
+        "Respectfully,\n"
+        "Barangay Bayog Health Center\n"
+        "Municipality of Bayog"
+    )
+    _send_single_email(
+        to_email,
+        f"Follow-Up Reminder: {longdate(follow_up_date)} — Barangay Bayog Health Center",
+        body,
+        label="Follow-Up Reminder Email",
+    )
+
+
+def _send_checkup_summary_email_background(
+    full_name: str,
+    to_email: str,
+    service: str,
+    visit_date: str,
+    attending_provider: str,
+    disposition: str,
+    follow_up_date: Optional[str],
+    diagnosis: Optional[str] = None,
+    treatment: Optional[str] = None,
+    include_clinical_details: bool = False,
+) -> None:
+    clinical_section = ""
+    if include_clinical_details:
+        if diagnosis:
+            clinical_section += f"Findings / Diagnosis: {diagnosis}\n"
+        if treatment:
+            clinical_section += f"Treatment / Instructions: {treatment}\n"
+    else:
+        clinical_section = (
+            "Note: For your medical privacy under RA 10173 (Data Privacy Act), detailed clinical "
+            "findings are kept on your printed completion slip and clinic chart.\n"
+        )
+    fup_line = (
+        f"Recommended Follow-Up Date: {longdate(follow_up_date)}\n"
+        if follow_up_date
+        else "Recommended Follow-Up Date: None scheduled\n"
+    )
+    body = (
+        f"Dear {full_name},\n\n"
+        "Thank you for visiting Barangay Bayog Health Center. Here is your digital check-up summary:\n\n"
+        f"Health Service: {service}\n"
+        f"Visit Date: {longdate(visit_date)}\n"
+        f"Attending Provider: {attending_provider}\n"
+        f"Disposition: {disposition}\n"
+        f"{fup_line}\n"
+        f"{clinical_section}\n"
+        "Respectfully,\n"
+        "Barangay Bayog Health Center\n"
+        "Municipality of Bayog"
+    )
+    _send_single_email(
+        to_email,
+        f"Check-Up Summary: {service} ({longdate(visit_date)})",
+        body,
+        label="Check-Up Summary Email",
+    )
+
+
+def _send_noshow_email_background(
+    full_name: str,
+    to_email: str,
+    service: str,
+    sched_date: Any,
+    sched_time: Any,
+    place: str,
+) -> None:
+    body = (
+        f"Dear {full_name},\n\n"
+        "Our clinic records show that you were unable to attend your scheduled health service today "
+        "(marked as No-Show):\n\n"
+        f"Service: {service}\n"
+        f"Date & Time: {longdate(sched_date)} at {t12(sched_time)}\n"
+        f"Venue: {place}\n\n"
+        "If you still need a check-up, please visit Barangay Bayog Health Center as a walk-in patient "
+        "or check our upcoming community health service schedules.\n\n"
+        "Respectfully,\n"
+        "Barangay Bayog Health Center\n"
+        "Municipality of Bayog"
+    )
+    _send_single_email(
+        to_email,
+        f"Missed Check-Up Notice: {service} ({longdate(sched_date)})",
+        body,
+        label="No-Show Email",
+    )
+
+
+def _collect_affected_schedule_recipients(schedule_id: int) -> List[Dict[str, str]]:
+    """Collect unique verified residents with valid emails from queue or notices for a schedule."""
+    seen: set = set()
+    recipients: List[Dict[str, str]] = []
+
+    q_rows = query(
+        """
+        SELECT p.full_name, p.email
+        FROM schedule_attendance sa
+        JOIN patients p ON p.id = sa.patient_id
+        WHERE sa.schedule_id = %s AND p.verification_status = 'Verified'
+          AND p.email IS NOT NULL AND p.email != ''
+        """,
+        (schedule_id,),
+    )
+    n_rows = query(
+        """
+        SELECT p.full_name, p.email
+        FROM notices n
+        JOIN patients p ON (p.id = n.patient_id OR (n.patient_id IS NULL AND p.household_id = n.household_id))
+        WHERE n.schedule_id = %s AND p.verification_status = 'Verified'
+          AND p.email IS NOT NULL AND p.email != ''
+        """,
+        (schedule_id,),
+    )
+    for r in list(q_rows) + list(n_rows):
+        em = (r.get("email") or "").strip()
+        key = em.lower()
+        if em and key not in seen and is_valid_email(em):
+            seen.add(key)
+            recipients.append({"full_name": r["full_name"], "email": em})
+    return recipients
+
+
+def _send_schedule_change_emails_background(
+    change_type: str,
+    old_schedule: Dict[str, Any],
+    new_schedule: Optional[Dict[str, Any]],
+    recipients: List[Dict[str, str]],
+) -> None:
+    """Send urgent cancellation or reschedule alerts to all affected residents using one SMTP session."""
+    if not recipients:
+        return
+    sender, app_pw = _gmail_credentials()
+    if not sender or not app_pw or not is_valid_email(sender):
+        return
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=15) as smtp:
+            smtp.login(sender, app_pw)
+            for rec in recipients:
+                msg = EmailMessage()
+                msg["From"] = formataddr(("Barangay Bayog Health Center", sender))
+                msg["To"] = rec["email"]
+                if change_type == "cancelled":
+                    msg["Subject"] = (
+                        f"URGENT: Health Service Cancelled — {old_schedule['service']} "
+                        f"({longdate(old_schedule['sched_date'])})"
+                    )
+                    msg.set_content(
+                        f"Dear {rec['full_name']},\n\n"
+                        "Please be informed that the following Barangay Bayog Health Center service "
+                        "has been CANCELLED:\n\n"
+                        f"Service: {old_schedule['service']}\n"
+                        f"Doctor / Provider: {old_schedule['doctor']}\n"
+                        f"Original Date & Time: {longdate(old_schedule['sched_date'])} at {t12(old_schedule['sched_time'])}\n"
+                        f"Venue: {old_schedule['place']}\n\n"
+                        "Please do NOT travel to the venue for this cancelled session. We will send a new "
+                        "notice once a replacement schedule is posted.\n\n"
+                        "Respectfully,\n"
+                        "Barangay Bayog Health Center\n"
+                        "Municipality of Bayog"
+                    )
+                else:
+                    ns = new_schedule or old_schedule
+                    msg["Subject"] = f"Schedule Updated: {ns['service']} ({longdate(ns['sched_date'])})"
+                    msg.set_content(
+                        f"Dear {rec['full_name']},\n\n"
+                        "Please take note of an update to an upcoming Barangay Bayog Health Center schedule:\n\n"
+                        "PREVIOUS SCHEDULE:\n"
+                        f"- Service: {old_schedule['service']}\n"
+                        f"- Doctor / Provider: {old_schedule['doctor']}\n"
+                        f"- Date & Time: {longdate(old_schedule['sched_date'])} at {t12(old_schedule['sched_time'])}\n"
+                        f"- Venue: {old_schedule['place']}\n\n"
+                        "NEW UPDATED SCHEDULE:\n"
+                        f"- Service: {ns['service']}\n"
+                        f"- Doctor / Provider: {ns['doctor']}\n"
+                        f"- Date & Time: {longdate(ns['sched_date'])} at {t12(ns['sched_time'])}\n"
+                        f"- Venue: {ns['place']}\n\n"
+                        "Please follow the NEW date, time, and venue above.\n\n"
+                        "Respectfully,\n"
+                        "Barangay Bayog Health Center\n"
+                        "Municipality of Bayog"
+                    )
+                try:
+                    smtp.send_message(msg)
+                except Exception as exc:
+                    print(f"[Schedule {change_type} Email Error for {rec['email']}]: {exc}")
+    except Exception as exc:
+        print(f"[Schedule {change_type} SMTP Error]: {exc}")
+
+
+def _auto_queue_preferred_schedule(patient_id: int, preferred_schedule_id: Optional[int]) -> Optional[Dict[str, Any]]:
+    """When a pending resident with a preferred upcoming Active schedule is approved, auto-add them to its queue."""
+    if not preferred_schedule_id or not _is_valid_id(int(preferred_schedule_id)):
+        return None
+    sched = query(
+        "SELECT * FROM schedules WHERE id = %s AND status = 'Active' AND sched_date >= %s",
+        (preferred_schedule_id, date.today().isoformat()),
+        one=True,
+    )
+    if not sched:
+        return None
+    existing = query(
+        "SELECT id, queue_no FROM schedule_attendance WHERE schedule_id = %s AND patient_id = %s",
+        (sched["id"], patient_id),
+        one=True,
+    )
+    if existing:
+        qno = existing["queue_no"] or 1
+    else:
+        qno = _next_queue_no(sched["id"])
+        run(
+            insert_ignore_sql(
+                "schedule_attendance (schedule_id, patient_id, queue_no, status)",
+                "VALUES (%s, %s, %s, 'Scheduled')",
+            ),
+            (sched["id"], patient_id, qno),
+        )
+    return {
+        "schedule_id": sched["id"],
+        "service": sched["service"],
+        "sched_date": str(sched["sched_date"]),
+        "sched_time": sched["sched_time"],
+        "place": sched["place"],
+        "queue_no": qno,
+    }
 
 
 def _send_notice_emails_background(schedule_id: int, notice_ids: List[int]) -> None:
@@ -1170,6 +1559,7 @@ def resident_register_get(request: Request):
 @app.post("/resident-register", response_class=HTMLResponse, include_in_schema=False)
 def resident_register_post(
     request: Request,
+    background_tasks: BackgroundTasks,
     full_name: str = Form(""),
     birthdate: str = Form(""),
     sex: str = Form(""),
@@ -1178,6 +1568,7 @@ def resident_register_post(
     allergies: str = Form(""),
     contact: str = Form(""),
     email: str = Form(""),
+    preferred_schedule_id: str = Form(""),
     consent: Optional[str] = Form(None),
 ):
     ip = _client_ip(request)
@@ -1206,6 +1597,20 @@ def resident_register_post(
     contact_raw = contact.replace("\x00", "").strip()
     contact_norm = normalize_ph_mobile(contact_raw) if contact_raw else None
     email_clean = email.replace("\x00", "").strip()[:100] or None
+    pref_sid_raw = preferred_schedule_id.strip()
+    pref_sid: Optional[int] = safe_int(pref_sid_raw, 0) if pref_sid_raw else None
+    if pref_sid == 0 or (pref_sid is not None and not _is_valid_id(pref_sid)):
+        pref_sid = None
+
+    pref_sched_row = None
+    if pref_sid_raw:
+        if pref_sid is not None:
+            pref_sched_row = query(
+                "SELECT id, service, sched_date, sched_time, place FROM schedules "
+                "WHERE id = %s AND status = 'Active' AND sched_date >= %s",
+                (pref_sid, date.today().isoformat()),
+                one=True,
+            )
 
     form_data = {
         "full_name": cleaned_name,
@@ -1216,6 +1621,7 @@ def resident_register_post(
         "allergies": allergies.strip(),
         "contact": contact_norm or contact_raw,
         "email": email.strip(),
+        "preferred_schedule_id": pref_sid_raw,
         "consent": bool(consent),
     }
 
@@ -1249,6 +1655,8 @@ def resident_register_post(
         error = "Contact Number must be a valid 11-digit Philippine mobile number (e.g. 09123456789)."
     elif email_clean and not is_valid_email(email_clean):
         error = "Please enter a valid Email Address (e.g. resident@gmail.com)."
+    elif pref_sid_raw and not pref_sched_row:
+        error = "Selected preferred health service is no longer active or valid."
     elif not consent:
         error = "You must agree to the Data Privacy Act (RA 10173) consent checkbox to register."
     else:
@@ -1270,8 +1678,8 @@ def resident_register_post(
                     """
                     INSERT INTO patients
                     (household_id, full_name, birthdate, sex, contact, address, email,
-                     verification_status, priority_group, allergies)
-                    VALUES (NULL, %s, %s, %s, %s, %s, %s, 'Pending', %s, %s)
+                     verification_status, priority_group, allergies, preferred_schedule_id)
+                    VALUES (NULL, %s, %s, %s, %s, %s, %s, 'Pending', %s, %s, %s)
                     """,
                     (
                         cleaned_name,
@@ -1282,7 +1690,21 @@ def resident_register_post(
                         email_clean,
                         pg_clean,
                         allergies_clean,
+                        pref_sched_row["id"] if pref_sched_row else None,
                     ),
+                )
+                ok_em, target_em = _can_queue_email(email_clean)
+                if ok_em:
+                    background_tasks.add_task(
+                        _send_registration_received_email_background,
+                        cleaned_name,
+                        target_em,
+                        pref_sched_row,
+                    )
+                pref_msg = (
+                    f" You also requested to join '{pref_sched_row['service']}'—once verified, staff will automatically place you in its queue."
+                    if pref_sched_row
+                    else ""
                 )
                 return render(
                     request,
@@ -1292,8 +1714,8 @@ def resident_register_post(
                         "error": "",
                         "success": (
                             f"Thank you, {cleaned_name}! Your online registration has been submitted and is now "
-                            "awaiting verification by Barangay Bayog Health Center staff. Once verified, you will be "
-                            "included in health service queues and official announcements."
+                            f"awaiting verification by Barangay Bayog Health Center staff.{pref_msg} "
+                            "You can check your verification status anytime using the Status Lookup page."
                         ),
                         "form_data": {},
                     },
@@ -1311,6 +1733,156 @@ def resident_register_post(
             "form_data": form_data,
         },
         status_code=400,
+    )
+
+
+# ---------- Public Resident Registration Status Lookup ----------
+def _lookup_resident_status(full_name: str, bd_obj: date, verifier: str) -> Optional[Dict[str, Any]]:
+    """
+    3-factor resident lookup (full_name + birthdate + last-4 mobile digits or email).
+    Returns ONLY non-sensitive registration status, rejection reason, preferred service,
+    and upcoming active schedule queue entries — zero clinical history exposed.
+    """
+    cleaned = clean_name(full_name.replace("\x00", ""))
+    ver = verifier.replace("\x00", "").strip()
+    if not cleaned or not ver:
+        return None
+
+    patient = query(
+        """
+        SELECT p.id, p.full_name, p.birthdate, p.address, p.contact, p.email,
+               p.verification_status, p.rejection_reason, p.priority_group,
+               p.preferred_schedule_id,
+               ps.service AS preferred_service, ps.sched_date AS preferred_date,
+               ps.sched_time AS preferred_time, ps.place AS preferred_place
+        FROM patients p
+        LEFT JOIN schedules ps ON ps.id = p.preferred_schedule_id
+        WHERE LOWER(p.full_name) = LOWER(%s) AND p.birthdate = %s
+        LIMIT 1
+        """,
+        (cleaned, bd_obj.isoformat()),
+        one=True,
+    )
+    if not patient:
+        return None
+
+    contact_digits = re.sub(r"\D", "", patient.get("contact") or "")
+    email_stored = (patient.get("email") or "").strip().lower()
+    ver_digits = re.sub(r"\D", "", ver)
+
+    matched = False
+    if len(ver_digits) >= 4 and contact_digits and contact_digits.endswith(ver_digits[-4:]):
+        matched = True
+    if email_stored and ver.lower() == email_stored:
+        matched = True
+    if not matched:
+        return None
+
+    upcoming_queues: List[Dict[str, Any]] = []
+    if patient.get("verification_status") == "Verified":
+        q_rows = query(
+            """
+            SELECT sa.queue_no, sa.status AS queue_status,
+                   s.service, s.doctor, s.sched_date, s.sched_time, s.place
+            FROM schedule_attendance sa
+            JOIN schedules s ON s.id = sa.schedule_id
+            WHERE sa.patient_id = %s AND s.status = 'Active' AND s.sched_date >= %s
+            ORDER BY s.sched_date ASC, s.sched_time ASC
+            """,
+            (patient["id"], date.today().isoformat()),
+        )
+        for q in q_rows:
+            upcoming_queues.append(
+                {
+                    "queue_no": q["queue_no"],
+                    "queue_status": q["queue_status"],
+                    "service": q["service"],
+                    "doctor": q["doctor"],
+                    "sched_date": str(q["sched_date"]),
+                    "sched_time": t12(q["sched_time"]),
+                    "place": q["place"],
+                }
+            )
+
+    return {
+        "full_name": patient["full_name"],
+        "address": patient.get("address") or "Brgy. Bayog",
+        "priority_group": patient.get("priority_group") or "General",
+        "verification_status": patient["verification_status"],
+        "rejection_reason": patient.get("rejection_reason") if patient["verification_status"] == "Rejected" else None,
+        "preferred_service": patient.get("preferred_service"),
+        "preferred_date": str(patient["preferred_date"]) if patient.get("preferred_date") else None,
+        "upcoming_queues": upcoming_queues,
+    }
+
+
+@app.get("/resident-status", response_class=HTMLResponse, include_in_schema=False)
+def resident_status_get(request: Request):
+    return render(
+        request,
+        "resident_status.html",
+        {"error": "", "result": None, "form_data": {}},
+    )
+
+
+@app.post("/resident-status", response_class=HTMLResponse, include_in_schema=False)
+def resident_status_post(
+    request: Request,
+    full_name: str = Form(""),
+    birthdate: str = Form(""),
+    verifier: str = Form(""),
+):
+    ip = _client_ip(request)
+    limited, retry_after = _rate_limiter.check_and_record(
+        "status_lookup", ip, max_requests=15, window_seconds=600
+    )
+    if limited:
+        return render(
+            request,
+            "resident_status.html",
+            {
+                "error": f"Too many status checks. Please try again in {retry_after} seconds.",
+                "result": None,
+                "form_data": {},
+            },
+            status_code=429,
+        )
+
+    cleaned_name = clean_name(full_name.replace("\x00", ""))
+    bd_raw = birthdate.strip()
+    ver_clean = verifier.replace("\x00", "").strip()[:100]
+    form_data = {"full_name": cleaned_name, "birthdate": bd_raw, "verifier": ver_clean}
+
+    bd_obj = parse_date_obj(bd_raw)
+    if not cleaned_name or not bd_obj or len(ver_clean) < 4:
+        return render(
+            request,
+            "resident_status.html",
+            {
+                "error": "Please enter your exact registered Full Name, Birthdate, and the last 4 digits of your mobile number (or your registered email).",
+                "result": None,
+                "form_data": form_data,
+            },
+            status_code=400,
+        )
+
+    res = _lookup_resident_status(cleaned_name, bd_obj, ver_clean)
+    if not res:
+        return render(
+            request,
+            "resident_status.html",
+            {
+                "error": "No matching registration found. Please check your exact name spelling, birthdate, and last 4 mobile digits or email.",
+                "result": None,
+                "form_data": form_data,
+            },
+            status_code=404,
+        )
+
+    return render(
+        request,
+        "resident_status.html",
+        {"error": "", "result": res, "form_data": form_data},
     )
 
 
@@ -1410,6 +1982,53 @@ def _build_automated_summaries() -> Dict[str, Any]:
     }
 
 
+def _get_upcoming_followups(days_back: int = 7, days_ahead: int = 7) -> List[Dict[str, Any]]:
+    today = date.today()
+    start_iso = (today - timedelta(days=days_back)).isoformat()
+    end_iso = (today + timedelta(days=days_ahead)).isoformat()
+    rows = query(
+        """
+        SELECT v.id AS visit_id, v.patient_id, v.visit_date, v.reason, v.attending_provider,
+               v.disposition, v.follow_up_date, v.followup_reminded_at,
+               p.full_name, p.priority_group, p.contact, p.email, p.address
+        FROM visits v
+        JOIN patients p ON p.id = v.patient_id
+        WHERE p.verification_status = 'Verified'
+          AND v.follow_up_date IS NOT NULL
+          AND v.follow_up_date >= %s
+          AND v.follow_up_date <= %s
+        ORDER BY v.follow_up_date ASC, v.id DESC
+        LIMIT 30
+        """,
+        (start_iso, end_iso),
+    )
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        f_obj = parse_date_obj(r["follow_up_date"])
+        if not f_obj:
+            continue
+        out.append(
+            {
+                "visit_id": r["visit_id"],
+                "patient_id": r["patient_id"],
+                "full_name": r["full_name"],
+                "priority_group": r.get("priority_group") or "General",
+                "contact": r.get("contact") or "",
+                "email": (r.get("email") or "").strip(),
+                "address": r.get("address") or "",
+                "visit_date": str(r["visit_date"]),
+                "reason": r["reason"],
+                "attending_provider": r.get("attending_provider") or "",
+                "disposition": r.get("disposition") or "For Follow-Up",
+                "follow_up_date": f_obj.isoformat(),
+                "followup_reminded_at": str(r["followup_reminded_at"]) if r.get("followup_reminded_at") else None,
+                "is_overdue": f_obj < today,
+                "is_today": f_obj == today,
+            }
+        )
+    return out
+
+
 @app.get("/dashboard", response_class=HTMLResponse, include_in_schema=False)
 def dashboard(request: Request):
     u, resp = require_html_user(request)
@@ -1419,6 +2038,7 @@ def dashboard(request: Request):
     today = date.today().isoformat()
     stats = _get_dashboard_stats()
     summaries = _build_automated_summaries()
+    followups = _get_upcoming_followups(days_back=7, days_ahead=7)
     nxt = query(
         "SELECT id, service, doctor, sched_date, sched_time, place FROM schedules "
         "WHERE status = 'Active' AND sched_date >= %s ORDER BY sched_date, sched_time LIMIT 5",
@@ -1432,9 +2052,64 @@ def dashboard(request: Request):
     return render(
         request,
         "dashboard.html",
-        {"s": stats, "nxt": nxt, "recent": recent, "summaries": summaries},
+        {
+            "s": stats,
+            "nxt": nxt,
+            "recent": recent,
+            "summaries": summaries,
+            "followups": followups,
+        },
         active_page="dashboard",
     )
+
+
+@app.post("/visits/{vid}/remind-followup", include_in_schema=False)
+def visit_remind_followup_post(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    vid: int,
+):
+    u, resp = require_html_user(request)
+    if resp:
+        return resp
+    row = (
+        query(
+            """
+            SELECT v.id, v.reason, v.attending_provider, v.follow_up_date,
+                   p.full_name, p.email, p.verification_status
+            FROM visits v
+            JOIN patients p ON p.id = v.patient_id
+            WHERE v.id = %s
+            """,
+            (vid,),
+            one=True,
+        )
+        if _is_valid_id(vid)
+        else None
+    )
+    if not row or not row.get("follow_up_date"):
+        flash(request, "Follow-up visit record not found.", "error")
+        return RedirectResponse("/dashboard", status_code=303)
+    if row.get("verification_status") != "Verified":
+        flash(request, "Follow-up reminders can only be sent to Verified patients.", "error")
+        return RedirectResponse("/dashboard", status_code=303)
+
+    ok_em, info = _can_queue_email(row.get("email"))
+    if not ok_em:
+        flash(request, f"Could not email reminder to {row['full_name']}: {info}.", "error")
+        return RedirectResponse("/dashboard", status_code=303)
+
+    background_tasks.add_task(
+        _send_followup_reminder_email_background,
+        row["full_name"],
+        info,
+        str(row["follow_up_date"]),
+        row["reason"],
+        row.get("attending_provider"),
+    )
+    run("UPDATE visits SET followup_reminded_at = %s WHERE id = %s", (now_str(), vid))
+    flash(request, f"Follow-up reminder email queued for {row['full_name']} ({info}).", "msg")
+    return RedirectResponse("/dashboard", status_code=303)
 
 
 # ---------- Patients & Verification Queue ----------
@@ -1452,17 +2127,20 @@ def _render_patients_page(
     search_clean = (search or "").strip()
     rows = query(
         """
-        SELECT id, full_name, birthdate, sex, contact, email, address,
-               priority_group, allergies, verification_status, rejection_reason
-        FROM patients
-        WHERE verification_status = %s
+        SELECT p.id, p.full_name, p.birthdate, p.sex, p.contact, p.email, p.address,
+               p.priority_group, p.allergies, p.verification_status, p.rejection_reason,
+               p.preferred_schedule_id,
+               ps.service AS preferred_service, ps.sched_date AS preferred_sched_date
+        FROM patients p
+        LEFT JOIN schedules ps ON ps.id = p.preferred_schedule_id
+        WHERE p.verification_status = %s
           AND (
-            full_name LIKE %s
-            OR COALESCE(address, '') LIKE %s
-            OR COALESCE(email, '') LIKE %s
-            OR COALESCE(contact, '') LIKE %s
+            p.full_name LIKE %s
+            OR COALESCE(p.address, '') LIKE %s
+            OR COALESCE(p.email, '') LIKE %s
+            OR COALESCE(p.contact, '') LIKE %s
           )
-        ORDER BY id DESC
+        ORDER BY p.id DESC
         LIMIT 200
         """,
         (
@@ -1635,12 +2313,25 @@ def patients_post(
 
 
 @app.post("/patients/{pid}/verify", include_in_schema=False)
-def patient_verify_post(request: Request, pid: int, next_status: str = Form("Pending")):
+def patient_verify_post(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    pid: int,
+    next_status: str = Form("Pending"),
+):
     u, resp = require_html_user(request)
     if resp:
         return resp
     safe_next = next_status if next_status in ("Verified", "Pending", "Rejected") else "Pending"
-    p = query("SELECT id, full_name FROM patients WHERE id = %s", (pid,), one=True) if _is_valid_id(pid) else None
+    p = (
+        query(
+            "SELECT id, full_name, email, preferred_schedule_id FROM patients WHERE id = %s",
+            (pid,),
+            one=True,
+        )
+        if _is_valid_id(pid)
+        else None
+    )
     if not p:
         flash(request, "Patient record not found.", "error")
     else:
@@ -1648,13 +2339,25 @@ def patient_verify_post(request: Request, pid: int, next_status: str = Form("Pen
             "UPDATE patients SET verification_status = 'Verified', rejection_reason = NULL WHERE id = %s",
             (pid,),
         )
-        flash(request, f"Approved and verified resident: {p['full_name']}.", "msg")
+        queued_info = _auto_queue_preferred_schedule(pid, p.get("preferred_schedule_id"))
+        em_queued, em_note = _queue_approval_email(
+            background_tasks, p["full_name"], p.get("email"), queued_info
+        )
+        parts = [f"Approved and verified resident: {p['full_name']}."]
+        if queued_info:
+            parts.append(
+                f"Auto-queued for '{queued_info['service']}' as #{int(queued_info['queue_no']):02d}."
+            )
+        if em_queued:
+            parts.append(f"({em_note}.)")
+        flash(request, " ".join(parts), "msg")
     return RedirectResponse(f"/patients?status={safe_next}", status_code=303)
 
 
 @app.post("/patients/{pid}/reject", include_in_schema=False)
 def patient_reject_post(
     request: Request,
+    background_tasks: BackgroundTasks,
     pid: int,
     rejection_reason: str = Form(""),
     next_status: str = Form("Pending"),
@@ -1663,7 +2366,11 @@ def patient_reject_post(
     if resp:
         return resp
     safe_next = next_status if next_status in ("Verified", "Pending", "Rejected") else "Pending"
-    p = query("SELECT id, full_name FROM patients WHERE id = %s", (pid,), one=True) if _is_valid_id(pid) else None
+    p = (
+        query("SELECT id, full_name, email FROM patients WHERE id = %s", (pid,), one=True)
+        if _is_valid_id(pid)
+        else None
+    )
     if not p:
         flash(request, "Patient record not found.", "error")
     else:
@@ -1672,7 +2379,13 @@ def patient_reject_post(
             "UPDATE patients SET verification_status = 'Rejected', rejection_reason = %s WHERE id = %s",
             (reason_clean, pid),
         )
-        flash(request, f"Rejected registration for {p['full_name']}.", "msg")
+        queued, note = _queue_rejection_email(
+            background_tasks, p["full_name"], p.get("email"), reason_clean
+        )
+        if queued:
+            flash(request, f"Rejected registration for {p['full_name']} ({note}).", "msg")
+        else:
+            flash(request, f"Rejected registration for {p['full_name']} (email not sent: {note}).", "msg")
     return RedirectResponse(f"/patients?status={safe_next}", status_code=303)
 
 
@@ -2042,6 +2755,7 @@ def schedules_get(request: Request, edit: str = Query("")):
 @app.post("/schedules", response_class=HTMLResponse, include_in_schema=False)
 def schedules_post(
     request: Request,
+    background_tasks: BackgroundTasks,
     action: str = Form("add"),
     id: str = Form("0"),
     service: str = Form(""),
@@ -2056,14 +2770,26 @@ def schedules_post(
     sid = safe_int(id, 0)
 
     if action == "cancel":
-        existing = query("SELECT id, status FROM schedules WHERE id = %s", (sid,), one=True) if _is_valid_id(sid) else None
+        existing = query("SELECT * FROM schedules WHERE id = %s", (sid,), one=True) if _is_valid_id(sid) else None
         if not existing:
             flash(request, "Schedule not found.", "error")
         elif existing.get("status") == "Cancelled":
             flash(request, "Schedule is already cancelled.", "msg")
         else:
             run("UPDATE schedules SET status = 'Cancelled' WHERE id = %s", (sid,))
-            flash(request, "Schedule cancelled.", "msg")
+            affected = _collect_affected_schedule_recipients(sid)
+            sender, app_pw = _gmail_credentials()
+            if affected and sender and app_pw and is_valid_email(sender):
+                background_tasks.add_task(
+                    _send_schedule_change_emails_background, "cancelled", existing, None, affected
+                )
+                flash(
+                    request,
+                    f"Schedule cancelled. Urgent cancellation alert queued for {len(affected)} affected resident(s).",
+                    "msg",
+                )
+            else:
+                flash(request, "Schedule cancelled.", "msg")
         return RedirectResponse("/schedules", status_code=303)
 
     existing_for_update = None
@@ -2145,7 +2871,37 @@ def schedules_post(
         if updated == 0:
             flash(request, "Cancelled schedules cannot be edited.", "error")
         else:
-            flash(request, "Schedule updated.", "msg")
+            new_sched = {
+                "service": f["service"],
+                "doctor": f["doctor"],
+                "sched_date": d_obj.isoformat(),
+                "sched_time": time_sql,
+                "place": f["place"],
+            }
+            changed = (
+                existing_for_update["service"] != new_sched["service"]
+                or existing_for_update["doctor"] != new_sched["doctor"]
+                or str(existing_for_update["sched_date"]) != new_sched["sched_date"]
+                or hhmm(existing_for_update["sched_time"]) != hhmm(new_sched["sched_time"])
+                or existing_for_update["place"] != new_sched["place"]
+            )
+            affected = _collect_affected_schedule_recipients(sid) if changed else []
+            sender, app_pw = _gmail_credentials()
+            if affected and sender and app_pw and is_valid_email(sender):
+                background_tasks.add_task(
+                    _send_schedule_change_emails_background,
+                    "rescheduled",
+                    existing_for_update,
+                    new_sched,
+                    affected,
+                )
+                flash(
+                    request,
+                    f"Schedule updated. Reschedule alert queued for {len(affected)} affected resident(s).",
+                    "msg",
+                )
+            else:
+                flash(request, "Schedule updated.", "msg")
     else:
         insert(
             "INSERT INTO schedules (service, doctor, sched_date, sched_time, place, status) "
@@ -2448,11 +3204,16 @@ def schedule_queue_checkin(request: Request, sid: int, att_id: int):
 
 
 @app.post("/schedules/{sid}/queue/{att_id}/noshow", include_in_schema=False)
-def schedule_queue_noshow(request: Request, sid: int, att_id: int):
+def schedule_queue_noshow(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    sid: int,
+    att_id: int,
+):
     u, resp = require_html_user(request)
     if resp:
         return resp
-    schedule = query("SELECT id, status FROM schedules WHERE id = %s", (sid,), one=True) if _is_valid_id(sid) else None
+    schedule = query("SELECT * FROM schedules WHERE id = %s", (sid,), one=True) if _is_valid_id(sid) else None
     if not schedule:
         flash(request, "Schedule not found.", "error")
         return RedirectResponse("/schedules", status_code=303)
@@ -2462,7 +3223,12 @@ def schedule_queue_noshow(request: Request, sid: int, att_id: int):
 
     att = (
         query(
-            "SELECT id, status FROM schedule_attendance WHERE id = %s AND schedule_id = %s",
+            """
+            SELECT sa.id, sa.status, p.full_name, p.email
+            FROM schedule_attendance sa
+            JOIN patients p ON p.id = sa.patient_id
+            WHERE sa.id = %s AND sa.schedule_id = %s
+            """,
             (att_id, sid),
             one=True,
         )
@@ -2475,13 +3241,27 @@ def schedule_queue_noshow(request: Request, sid: int, att_id: int):
         flash(request, "Completed check-ups cannot be marked as No-Show.", "error")
     else:
         run("UPDATE schedule_attendance SET status = 'No-Show' WHERE id = %s", (att_id,))
-        flash(request, "Patient marked as No-Show.", "msg")
+        ok_em, target_em = _can_queue_email(att.get("email"))
+        if ok_em:
+            background_tasks.add_task(
+                _send_noshow_email_background,
+                att["full_name"],
+                target_em,
+                schedule["service"],
+                schedule["sched_date"],
+                schedule["sched_time"],
+                schedule["place"],
+            )
+            flash(request, f"Patient marked as No-Show (missed check-up notice queued to {target_em}).", "msg")
+        else:
+            flash(request, "Patient marked as No-Show.", "msg")
     return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
 
 @app.post("/schedules/{sid}/queue/{att_id}/complete", include_in_schema=False)
 def schedule_queue_complete(
     request: Request,
+    background_tasks: BackgroundTasks,
     sid: int,
     att_id: int,
     attending_provider: str = Form(""),
@@ -2492,6 +3272,8 @@ def schedule_queue_complete(
     treatment: str = Form(""),
     disposition: str = Form("Treated & Discharged"),
     follow_up_date: str = Form(""),
+    send_summary_email: Optional[str] = Form(None),
+    include_clinical_details: Optional[str] = Form(None),
 ):
     u, resp = require_html_user(request)
     if resp:
@@ -2532,6 +3314,27 @@ def schedule_queue_complete(
         disposition=disposition,
         follow_up_date=follow_up_date,
     )
+    if ok and send_summary_email:
+        p = query("SELECT full_name, email FROM patients WHERE id = %s", (att["patient_id"],), one=True)
+        if p:
+            ok_em, target_em = _can_queue_email(p.get("email"))
+            if ok_em:
+                prov = (clean_name(attending_provider) or schedule["doctor"])[:100]
+                fup_clean = parse_date_obj(follow_up_date)
+                background_tasks.add_task(
+                    _send_checkup_summary_email_background,
+                    p["full_name"],
+                    target_em,
+                    schedule["service"],
+                    date.today().isoformat(),
+                    prov,
+                    disposition if disposition in DISPOSITIONS else "Treated & Discharged",
+                    fup_clean.isoformat() if fup_clean else None,
+                    diagnosis.strip()[:2000],
+                    treatment.strip()[:2000] or None,
+                    bool(include_clinical_details),
+                )
+                msg = f"{msg} Digital summary email queued to {target_em}."
     flash(request, msg, "msg" if ok else "error")
     return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
@@ -3487,7 +4290,11 @@ def api_public_schedules():
     tags=["Public Registration"],
     summary="Public resident online self-registration",
 )
-def api_public_register(request: Request, payload: PublicResidentRegisterRequest):
+def api_public_register(
+    request: Request,
+    payload: PublicResidentRegisterRequest,
+    background_tasks: BackgroundTasks,
+):
     ip = _client_ip(request)
     limited, retry_after = _rate_limiter.check_and_record(
         "public_register", ip, max_requests=5, window_seconds=600
@@ -3498,6 +4305,20 @@ def api_public_register(request: Request, payload: PublicResidentRegisterRequest
             detail=f"Too many registration submissions. Please try again in {retry_after} seconds.",
             headers={"Retry-After": str(retry_after)},
         )
+
+    pref_sched_row = None
+    if payload.preferred_schedule_id is not None:
+        pref_sched_row = query(
+            "SELECT id, service, sched_date, sched_time, place FROM schedules "
+            "WHERE id = %s AND status = 'Active' AND sched_date >= %s",
+            (payload.preferred_schedule_id, date.today().isoformat()),
+            one=True,
+        )
+        if not pref_sched_row:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Selected preferred_schedule_id is not an active upcoming schedule.",
+            )
 
     dup = query(
         "SELECT id, verification_status FROM patients "
@@ -3515,8 +4336,8 @@ def api_public_register(request: Request, payload: PublicResidentRegisterRequest
         """
         INSERT INTO patients
         (household_id, full_name, birthdate, sex, contact, address, email,
-         verification_status, priority_group, allergies)
-        VALUES (NULL, %s, %s, %s, %s, %s, %s, 'Pending', %s, %s)
+         verification_status, priority_group, allergies, preferred_schedule_id)
+        VALUES (NULL, %s, %s, %s, %s, %s, %s, 'Pending', %s, %s, %s)
         """,
         (
             payload.full_name,
@@ -3527,23 +4348,58 @@ def api_public_register(request: Request, payload: PublicResidentRegisterRequest
             payload.email,
             payload.priority_group,
             payload.allergies,
+            pref_sched_row["id"] if pref_sched_row else None,
         ),
     )
+    ok_em, target_em = _can_queue_email(payload.email)
+    if ok_em:
+        background_tasks.add_task(
+            _send_registration_received_email_background,
+            payload.full_name,
+            target_em,
+            pref_sched_row,
+        )
     return {
         "id": pid,
         "full_name": payload.full_name,
         "birthdate": payload.birthdate.isoformat(),
         "address": payload.purok,
         "priority_group": payload.priority_group,
+        "preferred_schedule_id": pref_sched_row["id"] if pref_sched_row else None,
         "verification_status": "Pending",
         "message": "Registration submitted and awaiting Barangay Bayog Health Center staff verification.",
     }
 
 
+@app.post(
+    "/api/public/status",
+    tags=["Public Registration"],
+    summary="Check resident registration status (3-factor public lookup)",
+)
+def api_public_status(request: Request, payload: PublicStatusLookupRequest):
+    ip = _client_ip(request)
+    limited, retry_after = _rate_limiter.check_and_record(
+        "status_lookup", ip, max_requests=15, window_seconds=600
+    )
+    if limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many status checks. Please try again in {retry_after} seconds.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    res = _lookup_resident_status(payload.full_name, payload.birthdate, payload.verifier)
+    if not res:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No matching registration found for the provided details.",
+        )
+    return res
+
+
 @app.get(
     "/api/dashboard/summary",
     tags=["Dashboard"],
-    summary="Get live health center summary statistics and automated daily/monthly summaries",
+    summary="Get live health center summary statistics, daily/monthly summaries, and upcoming follow-ups",
 )
 def api_dashboard_summary(
     _current_user: Dict[str, Any] = Depends(require_api_user),
@@ -3552,6 +4408,56 @@ def api_dashboard_summary(
         "date": date.today().isoformat(),
         "stats": _get_dashboard_stats(),
         "summaries": _build_automated_summaries(),
+        "followups": _get_upcoming_followups(days_back=7, days_ahead=7),
+    }
+
+
+@app.post(
+    "/api/visits/{visit_id}/remind-followup",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["Patients"],
+    summary="Queue a follow-up reminder email for a scheduled clinical follow-up visit",
+)
+def api_remind_followup(
+    background_tasks: BackgroundTasks,
+    visit_id: int = FastAPIPath(..., ge=1, le=MAX_DB_INT),
+    _current_user: Dict[str, Any] = Depends(require_api_user),
+):
+    row = query(
+        """
+        SELECT v.id, v.reason, v.attending_provider, v.follow_up_date,
+               p.full_name, p.email, p.verification_status
+        FROM visits v
+        JOIN patients p ON p.id = v.patient_id
+        WHERE v.id = %s
+        """,
+        (visit_id,),
+        one=True,
+    )
+    if not row or not row.get("follow_up_date"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Follow-up visit not found.")
+    if row.get("verification_status") != "Verified":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Patient must be Verified.")
+    ok_em, info = _can_queue_email(row.get("email"))
+    if not ok_em:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot send reminder: {info}.")
+    background_tasks.add_task(
+        _send_followup_reminder_email_background,
+        row["full_name"],
+        info,
+        str(row["follow_up_date"]),
+        row["reason"],
+        row.get("attending_provider"),
+    )
+    reminded_at = now_str()
+    run("UPDATE visits SET followup_reminded_at = %s WHERE id = %s", (reminded_at, visit_id))
+    return {
+        "visit_id": visit_id,
+        "patient": row["full_name"],
+        "email": info,
+        "follow_up_date": str(row["follow_up_date"]),
+        "followup_reminded_at": reminded_at,
+        "message": "Follow-up reminder email queued.",
     }
 
 
@@ -3784,10 +4690,15 @@ def api_get_patient(
 )
 def api_verify_patient(
     payload: PatientVerifyRequest,
+    background_tasks: BackgroundTasks,
     patient_id: int = FastAPIPath(..., ge=1, le=MAX_DB_INT),
     current_user: Dict[str, Any] = Depends(require_api_user),
 ):
-    patient = query("SELECT id, full_name, verification_status FROM patients WHERE id = %s", (patient_id,), one=True)
+    patient = query(
+        "SELECT id, full_name, email, verification_status, preferred_schedule_id FROM patients WHERE id = %s",
+        (patient_id,),
+        one=True,
+    )
     if not patient:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
 
@@ -3796,12 +4707,29 @@ def api_verify_patient(
         "UPDATE patients SET verification_status = %s, rejection_reason = %s WHERE id = %s",
         (payload.status, reason, patient_id),
     )
+    notification_queued = False
+    notification_note = None
+    auto_queued_schedule = None
+    if payload.status == "Rejected":
+        notification_queued, notification_note = _queue_rejection_email(
+            background_tasks, patient["full_name"], patient.get("email"), reason
+        )
+    elif payload.status == "Verified":
+        auto_queued_schedule = _auto_queue_preferred_schedule(
+            patient_id, patient.get("preferred_schedule_id")
+        )
+        notification_queued, notification_note = _queue_approval_email(
+            background_tasks, patient["full_name"], patient.get("email"), auto_queued_schedule
+        )
     return {
         "id": patient_id,
         "full_name": patient["full_name"],
         "verification_status": payload.status,
         "rejection_reason": reason,
         "verified_by": current_user["full_name"],
+        "auto_queued_schedule": auto_queued_schedule,
+        "notification_queued": notification_queued,
+        "notification_note": notification_note,
     }
 
 
@@ -4035,6 +4963,7 @@ def api_get_schedule_queue(
 )
 def api_complete_schedule_checkup(
     payload: CompleteCheckupRequest,
+    background_tasks: BackgroundTasks,
     schedule_id: int = FastAPIPath(..., ge=1, le=MAX_DB_INT),
     patient_id: int = FastAPIPath(..., ge=1, le=MAX_DB_INT),
     current_user: Dict[str, Any] = Depends(require_api_user),
@@ -4070,6 +4999,28 @@ def api_complete_schedule_checkup(
     if not ok:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=msg)
 
+    summary_email_queued = False
+    if payload.send_summary_email:
+        p = query("SELECT full_name, email FROM patients WHERE id = %s", (patient_id,), one=True)
+        if p:
+            ok_em, target_em = _can_queue_email(p.get("email"))
+            if ok_em:
+                prov = (payload.attending_provider or schedule["doctor"])[:100]
+                background_tasks.add_task(
+                    _send_checkup_summary_email_background,
+                    p["full_name"],
+                    target_em,
+                    schedule["service"],
+                    date.today().isoformat(),
+                    prov,
+                    payload.disposition,
+                    payload.follow_up_date.isoformat() if payload.follow_up_date else None,
+                    payload.diagnosis,
+                    payload.treatment,
+                    payload.include_clinical_details,
+                )
+                summary_email_queued = True
+
     return {
         "attendance_id": att["id"],
         "schedule_id": schedule_id,
@@ -4077,6 +5028,7 @@ def api_complete_schedule_checkup(
         "status": "Done",
         "visit_id": visit_id,
         "completed_by": current_user["full_name"],
+        "summary_email_queued": summary_email_queued,
         "message": msg,
     }
 

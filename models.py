@@ -208,6 +208,9 @@ class PublicResidentRegisterRequest(BaseModel):
     allergies: Optional[str] = Field(default=None, max_length=255, description="Known allergies, if any")
     contact: Optional[str] = Field(default=None, max_length=20, description="PH mobile number (09XXXXXXXXX or +639XXXXXXXXX)")
     email: Optional[str] = Field(default=None, max_length=100, description="Email address")
+    preferred_schedule_id: Optional[int] = Field(
+        default=None, ge=1, le=2147483647, description="Optional upcoming active schedule ID the resident is registering for"
+    )
     consent: bool = Field(..., description="RA 10173 Data Privacy Act consent (must be true)")
 
     @field_validator("full_name")
@@ -408,6 +411,14 @@ class CompleteCheckupRequest(BaseModel):
         "Treated & Discharged", "For Follow-Up", "Referred to Hospital/RHU"
     ] = Field(default="Treated & Discharged", description="Patient disposition")
     follow_up_date: Optional[date] = Field(default=None, description="Optional follow-up date (YYYY-MM-DD)")
+    send_summary_email: bool = Field(
+        default=True,
+        description="Send a digital check-up & follow-up summary email if patient has an email on file",
+    )
+    include_clinical_details: bool = Field(
+        default=False,
+        description="Include diagnosis & treatment in the summary email (off by default for RA 10173 privacy)",
+    )
 
     @field_validator("attending_provider", "bp", "temperature", "weight_kg", "treatment", mode="before")
     @classmethod
@@ -553,6 +564,33 @@ class NoticeEmailRequest(BaseModel):
         default=False,
         description="Set to true to explicitly resend notices already marked as Sent",
     )
+
+
+class PublicStatusLookupRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=100, description="Registered full name")
+    birthdate: date = Field(..., description="Registered date of birth (YYYY-MM-DD)")
+    verifier: str = Field(
+        ...,
+        min_length=4,
+        max_length=100,
+        description="Last 4 digits of registered mobile number OR registered email address",
+    )
+
+    @field_validator("full_name")
+    @classmethod
+    def clean_lookup_name(cls, v: str) -> str:
+        s = clean_person_name(v)
+        if len(s) < 2:
+            raise ValueError("Full name is required.")
+        return s
+
+    @field_validator("verifier")
+    @classmethod
+    def clean_verifier(cls, v: str) -> str:
+        s = v.replace("\x00", "").strip()
+        if len(s) < 4:
+            raise ValueError("Please enter the last 4 digits of your mobile number or your email address.")
+        return s
 
 
 class HouseholdCreateRequest(BaseModel):

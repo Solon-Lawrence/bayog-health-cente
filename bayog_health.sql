@@ -80,18 +80,19 @@ CREATE TABLE `patients` (
   `verification_status` varchar(20) NOT NULL DEFAULT 'Verified',
   `priority_group` varchar(50) NOT NULL DEFAULT 'General',
   `allergies` varchar(255) DEFAULT NULL,
-  `rejection_reason` varchar(255) DEFAULT NULL
+  `rejection_reason` varchar(255) DEFAULT NULL,
+  `preferred_schedule_id` int(11) DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
 -- Dumping data for table `patients`
 --
 
-INSERT INTO `patients` (`id`, `household_id`, `full_name`, `birthdate`, `sex`, `contact`, `address`, `email`, `verification_status`, `priority_group`, `allergies`, `rejection_reason`) VALUES
-(1, NULL, 'Sabenorio, Fred Ryan Mabale', '2005-07-23', 'Male', '09999999999', 'Purok 6, Brgy. Bayog', NULL, 'Verified', 'General', NULL, NULL),
-(2, NULL, 'Cogay, Angel Lazaro', '2004-11-09', 'Female', '09999999998', 'Purok 3, Brgy. Bayog', NULL, 'Verified', 'General', NULL, NULL),
-(3, NULL, 'Solon, Lawrence', '2005-05-12', 'Male', '09999999997', 'Purok 8, Brgy. Bayog', NULL, 'Verified', 'General', NULL, NULL),
-(4, NULL, 'Juan Dela Cruz', '1998-02-23', 'Male', '09999999912', 'Purok 7, Brgy. Bayog', NULL, 'Verified', 'General', NULL, NULL);
+INSERT INTO `patients` (`id`, `household_id`, `full_name`, `birthdate`, `sex`, `contact`, `address`, `email`, `verification_status`, `priority_group`, `allergies`, `rejection_reason`, `preferred_schedule_id`) VALUES
+(1, NULL, 'Sabenorio, Fred Ryan Mabale', '2005-07-23', 'Male', '09999999999', 'Purok 6, Brgy. Bayog', NULL, 'Verified', 'General', NULL, NULL, NULL),
+(2, NULL, 'Cogay, Angel Lazaro', '2004-11-09', 'Female', '09999999998', 'Purok 3, Brgy. Bayog', NULL, 'Verified', 'General', NULL, NULL, NULL),
+(3, NULL, 'Solon, Lawrence', '2005-05-12', 'Male', '09999999997', 'Purok 8, Brgy. Bayog', NULL, 'Verified', 'General', NULL, NULL, NULL),
+(4, NULL, 'Juan Dela Cruz', '1998-02-23', 'Male', '09999999912', 'Purok 7, Brgy. Bayog', NULL, 'Verified', 'General', NULL, NULL, NULL);
 
 -- --------------------------------------------------------
 
@@ -192,17 +193,18 @@ CREATE TABLE `visits` (
   `diagnosis` text DEFAULT NULL,
   `treatment` text DEFAULT NULL,
   `disposition` varchar(50) DEFAULT 'Treated & Discharged',
-  `follow_up_date` date DEFAULT NULL
+  `follow_up_date` date DEFAULT NULL,
+  `followup_reminded_at` datetime DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
 -- Dumping data for table `visits`
 --
 
-INSERT INTO `visits` (`id`, `patient_id`, `visit_date`, `reason`, `schedule_id`, `attending_provider`, `bp`, `temperature`, `weight_kg`, `diagnosis`, `treatment`, `disposition`, `follow_up_date`) VALUES
-(1, 1, '2026-12-03', 'Having a high fever and fatigue', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Treated & Discharged', NULL),
-(2, 2, '2026-12-03', 'Leg Injury', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Treated & Discharged', NULL),
-(3, 3, '2026-12-03', 'Diabetes', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Treated & Discharged', NULL);
+INSERT INTO `visits` (`id`, `patient_id`, `visit_date`, `reason`, `schedule_id`, `attending_provider`, `bp`, `temperature`, `weight_kg`, `diagnosis`, `treatment`, `disposition`, `follow_up_date`, `followup_reminded_at`) VALUES
+(1, 1, '2026-12-03', 'Having a high fever and fatigue', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Treated & Discharged', NULL, NULL),
+(2, 2, '2026-12-03', 'Leg Injury', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Treated & Discharged', NULL, NULL),
+(3, 3, '2026-12-03', 'Diabetes', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Treated & Discharged', NULL, NULL);
 
 --
 -- Indexes for dumped tables

@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Check Registration Status - Barangay Bayog Health Center</title>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: 'Poppins', 'Segoe UI', Arial, sans-serif;
+      background: #f4f7f6; color: #222; min-height: 100vh;
+    }
+    .hero {
+      background: linear-gradient(135deg, #123d32 0%, #1b7a65 100%);
+      color: #fff; padding: 20px 28px;
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px;
+    }
+    .hero-brand { display: flex; align-items: center; gap: 12px; }
+    .hero-brand img {
+      width: 48px; height: 48px; object-fit: contain; background: #fff; border-radius: 50%; padding: 3px;
+    }
+    .hero-brand h1 { margin: 0; font-size: 20px; font-weight: 600; }
+    .hero-brand p { margin: 2px 0 0; font-size: 12.5px; color: #d4efe7; }
+    .hero-links { display: flex; gap: 10px; flex-wrap: wrap; }
+    .nav-link {
+      background: rgba(255,255,255,0.16); color: #fff; text-decoration: none;
+      padding: 8px 15px; border-radius: 999px; font-size: 13px; font-weight: 500;
+      border: 1px solid rgba(255,255,255,0.35);
+    }
+    .nav-link:hover { background: rgba(255,255,255,0.28); }
+
+    .container { max-width: 720px; margin: 28px auto; padding: 0 20px 40px; }
+    .card {
+      background: #fff; padding: 26px; border-radius: 14px;
+      box-shadow: 0 3px 12px rgba(0,0,0,0.07); margin-bottom: 20px;
+    }
+    .card h2 { margin: 0 0 4px; color: #123d32; font-size: 20px; }
+    .card .sub { margin: 0 0 18px; font-size: 13px; color: #666; }
+
+    label { display: block; font-size: 13px; font-weight: 500; color: #2b3a36; margin-bottom: 4px; }
+    .req { color: #d9534f; }
+    input {
+      width: 100%; padding: 10px 12px; border: 1px solid #cfd8d5; border-radius: 8px;
+      font-family: inherit; font-size: 14px; margin-bottom: 14px; background: #fff;
+    }
+    input:focus { outline: none; border-color: #1b7a65; box-shadow: 0 0 0 2px rgba(27,122,101,0.18); }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .btn-submit {
+      width: 100%; background: #1b7a65; color: #fff; border: 0; padding: 12px 18px;
+      border-radius: 10px; font-family: inherit; font-size: 15px; font-weight: 600; cursor: pointer;
+    }
+    .btn-submit:hover { background: #145e4e; }
+
+    .error {
+      background: #f8d7da; color: #721c24; border-left: 4px solid #dc3545;
+      padding: 11px 14px; border-radius: 8px; margin-bottom: 16px; font-size: 13.5px;
+    }
+    .badge {
+      display: inline-block; padding: 4px 12px; border-radius: 999px;
+      font-size: 12.5px; font-weight: 600;
+    }
+    .badge-green { background: #d8f3e5; color: #115c3c; }
+    .badge-amber { background: #fff3cd; color: #856404; }
+    .badge-red { background: #fde2e2; color: #9b1c1c; }
+    .badge-blue { background: #dceefb; color: #164e87; }
+
+    .status-box {
+      border-radius: 10px; padding: 16px 18px; margin-top: 12px; font-size: 13.5px; line-height: 1.55;
+    }
+    .status-verified { background: #eef8f3; border: 1px solid #b9e3cf; color: #124734; }
+    .status-pending { background: #fff9e6; border: 1px solid #f5d88b; color: #6e5200; }
+    .status-rejected { background: #fff0f0; border: 1px solid #f0b3b3; color: #841923; }
+
+    .queue-item {
+      border: 1px solid #d5e6e1; border-left: 4px solid #1b7a65;
+      border-radius: 8px; padding: 12px 14px; margin-top: 10px; background: #fbfdfc;
+    }
+    .privacy-note {
+      font-size: 12px; color: #5b6e68; margin-top: 14px; background: #eef6f4;
+      padding: 10px 12px; border-radius: 8px;
+    }
+
+    @media (max-width: 680px) { .grid-2 { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-brand">
+      <img src="/static/images/logo.png" alt="Logo">
+      <div>
+        <h1>Barangay Bayog Health Center</h1>
+        <p>Public Resident Registration Status Lookup</p>
+      </div>
+    </div>
+    <div class="hero-links">
+      <a href="/resident-register" class="nav-link">← Online Registration</a>
+      <a href="/login" class="nav-link">Staff Login</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <h2>Check Your Registration Status</h2>
+      <p class="sub">Verify whether your registration is Pending, Verified, or Rejected—even without an email account.</p>
+
+      {% if error %}<div class="error">{{ error }}</div>{% endif %}
+
+      {% set fd = form_data or {} %}
+      <form method="POST" action="/resident-status">
+        <label for="full_name">Registered Full Name <span class="req">*</span></label>
+        <input type="text" id="full_name" name="full_name" value="{{ fd.get('full_name', '') }}" minlength="2" maxlength="100" placeholder="Enter the exact name you registered with" required>
+
+        <div class="grid-2">
+          <div>
+            <label for="birthdate">Birthdate <span class="req">*</span></label>
+            <input type="date" id="birthdate" name="birthdate" value="{{ fd.get('birthdate', '') }}" min="1900-01-01" max="{{ today_iso }}" required>
+          </div>
+          <div>
+            <label for="verifier">Last 4 Digits of Mobile OR Email <span class="req">*</span></label>
+            <input type="text" id="verifier" name="verifier" value="{{ fd.get('verifier', '') }}" minlength="4" maxlength="100" placeholder="e.g. 6789 or resident@gmail.com" required>
+          </div>
+        </div>
+
+        <button type="submit" class="btn-submit">Check Registration Status</button>
+      </form>
+
+      <div class="privacy-note">
+        <strong>RA 10173 Privacy Notice:</strong> For your safety, this lookup only shows your registration status and upcoming service queue numbers—never private medical records.
+      </div>
+    </section>
+
+    {% if result %}
+      <section class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div>
+            <h2 style="margin:0;">{{ result.full_name }}</h2>
+            <div style="font-size:13px; color:#555; margin-top:2px;">
+              {{ result.address }} &nbsp;•&nbsp; Priority Group: <strong>{{ result.priority_group }}</strong>
+            </div>
+          </div>
+          <div>
+            {% if result.verification_status == 'Verified' %}
+              <span class="badge badge-green">Verified ✓</span>
+            {% elif result.verification_status == 'Pending' %}
+              <span class="badge badge-amber">Pending Verification</span>
+            {% else %}
+              <span class="badge badge-red">Rejected</span>
+            {% endif %}
+          </div>
+        </div>
+
+        {% if result.verification_status == 'Verified' %}
+          <div class="status-box status-verified">
+            <strong>Your registration is Verified!</strong> You are eligible for Barangay Bayog Health Center check-up queues and official health service notices.
+          </div>
+
+          {% if result.upcoming_queues %}
+            <h3 style="margin:18px 0 6px; font-size:15.5px; color:#123d32;">Your Upcoming Health Service Queue(s)</h3>
+            {% for q in result.upcoming_queues %}
+              <div class="queue-item">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+                  <strong>{{ q.service }}</strong>
+                  <span class="badge badge-blue">Queue #{{ '%02d'|format(q.queue_no or 1) }} • {{ q.queue_status }}</span>
+                </div>
+                <div style="font-size:13px; color:#4a5a55; margin-top:6px;">
+                  <strong>Date &amp; Time:</strong> {{ q.sched_date|longdate }} at {{ q.sched_time }}<br>
+                  <strong>Provider:</strong> {{ q.doctor }} &nbsp;•&nbsp; <strong>Venue:</strong> {{ q.place }}
+                </div>
+              </div>
+            {% endfor %}
+          {% else %}
+            <p style="font-size:13px; color:#555; margin-top:14px;">
+              You are not currently assigned to an upcoming service queue. Watch for official notices or visit the Health Center during scheduled services.
+            </p>
+          {% endif %}
+
+        {% elif result.verification_status == 'Pending' %}
+          <div class="status-box status-pending">
+            <strong>Awaiting Staff Review:</strong> Your online registration is still in the Pending queue. Barangay Bayog Health Center staff / BHW will verify your record soon.
+            {% if result.preferred_service %}
+              <div style="margin-top:8px;">
+                <strong>Requested Service:</strong> {{ result.preferred_service }}
+                {% if result.preferred_date %}({{ result.preferred_date|longdate }}){% endif %}
+                — you will be automatically added to its queue once approved.
+              </div>
+            {% endif %}
+          </div>
+
+        {% else %}
+          <div class="status-box status-rejected">
+            <strong>Registration Not Approved (Rejected)</strong><br>
+            <strong>Reason:</strong> {{ result.rejection_reason or 'Not specified — please contact the Health Center.' }}<br><br>
+            Please visit Barangay Bayog Health Center or contact your Purok BHW with a valid ID / proof of residency so staff can update and approve your record.
+          </div>
+        {% endif %}
+      </section>
+    {% endif %}
+  </main>
+
+  <script>
+    document.addEventListener("submit", function (e) {
+      var form = e.target;
+      if (!form || (form.method || "").toUpperCase() !== "POST" || e.defaultPrevented) return;
+      if (form.dataset.submitting === "1") { e.preventDefault(); return; }
+      form.dataset.submitting = "1";
+      form.querySelectorAll('button[type="submit"]').forEach(function (b) { b.disabled = true; });
+    });
+  </script>
+</body>
+</html>
