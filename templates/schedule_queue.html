@@ -1,0 +1,243 @@
+{% extends "base.html" %}
+{% block body %}
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;">
+  <div>
+    <h1 style="margin:0 0 4px 0; font-size:30px; font-weight:600; color:#1b7a65;">Check-Up Queue: {{ schedule.service }}</h1>
+    <p style="margin:0; color:#666; font-size:14px;">
+      <strong>{{ schedule.doctor }}</strong> &nbsp;|&nbsp; {{ schedule.sched_date|longdate }} at {{ schedule.sched_time|t12 }} &nbsp;|&nbsp; {{ schedule.place }}
+      &nbsp;<span class="badge {{ 'badge-green' if schedule.status == 'Active' else 'badge-red' }}">{{ schedule.status }}</span>
+    </p>
+  </div>
+  <div style="display:flex; gap:8px;">
+    <a href="/notices?schedule={{ schedule.id }}" class="btn btn-outline">Open Notices</a>
+    <a href="/schedules" class="btn btn-gray">← Back to Schedules</a>
+  </div>
+</div>
+
+<!-- Live Summary Cards -->
+<div class="stats" style="margin-bottom:20px;">
+  <div class="stat"><div class="num">{{ counts.total }}</div>Total Queued</div>
+  <div class="stat" style="border-top:4px solid #1f6fb2;"><div class="num" style="color:#1f6fb2;">{{ counts.waiting }}</div>Waiting (Checked In)</div>
+  <div class="stat stat-done"><div class="num">{{ counts.done }}</div>Done (Completed)</div>
+  <div class="stat" style="border-top:4px solid #d9534f;"><div class="num" style="color:#b52b27;">{{ counts.no_show }}</div>No-Show</div>
+</div>
+
+<!-- Populate Queue Controls -->
+<div style="display:flex; gap:18px; flex-wrap:wrap; margin-bottom:20px;">
+  <div class="card" style="flex:1; min-width:300px; margin-bottom:0;">
+    <h3 style="margin-top:0; font-size:16px;">1. Add Verified Patients by Purok</h3>
+    <p style="margin:0 0 10px; font-size:12.5px; color:#666;">Bulk-adds Verified residents from the selected Purok, skipping patients already queued.</p>
+    <form method="POST" action="/schedules/{{ schedule.id }}/queue/add-purok" style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <select name="purok" style="margin:0; flex:1; min-width:190px;">
+        <option value="ALL">All Puroks (Brgy. Bayog)</option>
+        {% for p in purok_options %}
+          <option value="{{ p }}">{{ p }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit">Add to Queue</button>
+    </form>
+  </div>
+
+  <div class="card" style="flex:1.2; min-width:320px; margin-bottom:0;">
+    <h3 style="margin-top:0; font-size:16px;">2. Add Single Walk-In Verified Patient</h3>
+    <p style="margin:0 0 10px; font-size:12.5px; color:#666;">Type to filter Verified patients not yet queued for this service.</p>
+    <form method="POST" action="/schedules/{{ schedule.id }}/queue/add-patient" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+      <input type="text" id="walkinSearch" placeholder="Filter patient name..." style="margin:0; width:170px;" oninput="filterWalkinOptions()">
+      <select name="patient_id" id="walkinSelect" style="margin:0; flex:1; min-width:210px;" required>
+        <option value="">-- Select Verified Patient ({{ available_patients|length }} available) --</option>
+        {% for p in available_patients %}
+          <option value="{{ p.id }}" data-name="{{ (p.full_name ~ ' ' ~ (p.address or ''))|lower }}">
+            {{ p.full_name }} — {{ p.address or 'Brgy. Bayog' }} ({{ p.priority_group or 'General' }})
+          </option>
+        {% endfor %}
+      </select>
+      <button type="submit">Add Walk-In</button>
+    </form>
+  </div>
+</div>
+
+<!-- Queue Table -->
+<div class="card">
+  <h3 style="margin-top:0;">Queued Patients ({{ rows|length }})</h3>
+  <div style="overflow-x:auto;">
+    <table>
+      <tr>
+        <th style="width:70px;">Queue #</th>
+        <th>Patient Name</th>
+        <th>Age / Sex</th>
+        <th>Purok / Address</th>
+        <th>Priority &amp; Allergies</th>
+        <th>Status</th>
+        <th>Actions</th>
+      </tr>
+      {% for r in rows %}
+        <tr>
+          <td>
+            <strong style="font-size:15px; color:#123d32;">#{{ '%02d'|format(r.queue_no or loop.index) }}</strong>
+          </td>
+          <td>
+            <a href="/patients/{{ r.patient_id }}" style="color:#1b7a65; font-weight:600; text-decoration:none;">{{ r.full_name }}</a>
+            {% if r.completed_by %}
+              <div style="font-size:11.5px; color:#666;">Completed by {{ r.completed_by }}</div>
+            {% endif %}
+          </td>
+          <td style="white-space:nowrap;">
+            {{ r.birthdate|age_label }}<br>
+            <small style="color:#666;">{{ r.sex }}</small>
+          </td>
+          <td>{{ r.address or '—' }}</td>
+          <td>
+            <span class="badge {{ 'badge-purple' if (r.priority_group or 'General') != 'General' else 'badge-gray' }}">
+              {{ r.priority_group or 'General' }}
+            </span>
+            {% if r.allergies %}
+              <div style="margin-top:4px;"><span class="allergy-tag">Allergy: {{ r.allergies }}</span></div>
+            {% endif %}
+          </td>
+          <td>
+            {% if r.status == 'Done' %}
+              <span class="badge badge-green">Done</span>
+            {% elif r.status == 'Waiting' %}
+              <span class="badge badge-blue">Waiting</span>
+            {% elif r.status == 'No-Show' %}
+              <span class="badge badge-red">No-Show</span>
+            {% else %}
+              <span class="badge badge-amber">Scheduled</span>
+            {% endif %}
+          </td>
+          <td style="white-space:nowrap;">
+            {% if r.status == 'Done' %}
+              <a href="/schedules/{{ schedule.id }}/queue/{{ r.id }}/slip" target="_blank" class="btn btn-sm btn-outline">Print Slip</a>
+              <a href="/patients/{{ r.patient_id }}" class="btn btn-sm btn-gray">Visit Log</a>
+            {% else %}
+              {% if r.status != 'Waiting' %}
+                <form method="POST" action="/schedules/{{ schedule.id }}/queue/{{ r.id }}/checkin" style="display:inline;">
+                  <button type="submit" class="btn-sm btn-blue">Check In</button>
+                </form>
+              {% endif %}
+              <button type="button" class="btn-sm"
+                      onclick="openCompleteModal({{ r.id }}, {{ r.full_name|tojson }}, {{ (r.allergies or '')|tojson }}, {{ (r.priority_group or 'General')|tojson }})">
+                Mark as Done
+              </button>
+              {% if r.status != 'No-Show' %}
+                <form method="POST" action="/schedules/{{ schedule.id }}/queue/{{ r.id }}/noshow" style="display:inline;">
+                  <button type="submit" class="btn-sm btn-red" onclick="return confirm('Mark {{ r.full_name }} as No-Show?');">No-Show</button>
+                </form>
+              {% endif %}
+            {% endif %}
+          </td>
+        </tr>
+      {% else %}
+        <tr>
+          <td colspan="7" style="text-align:center; color:#666; padding:22px;">
+            No patients queued yet. Use <strong>Add Verified Patients by Purok</strong> or <strong>Add Walk-In</strong> above.
+          </td>
+        </tr>
+      {% endfor %}
+    </table>
+  </div>
+</div>
+
+<!-- Complete Check-Up Modal -->
+<div id="completeModal" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h3>Complete Check-Up &amp; Auto-Log Visit</h3>
+      <button type="button" class="modal-close" onclick="closeCompleteModal()">×</button>
+    </div>
+
+    <div style="margin-bottom:12px; font-size:13.5px;">
+      Patient: <strong id="modalPatientName" style="color:#1b7a65;"></strong>
+      <span id="modalPriorityBadge" class="badge badge-purple" style="margin-left:6px;"></span>
+    </div>
+
+    <div id="modalAllergyAlert" class="allergy-banner" style="display:none; padding:10px 14px; margin-bottom:14px;">
+      <strong>ALLERGY ALERT:</strong> <span id="modalAllergyText"></span>
+    </div>
+
+    <form id="completeForm" method="POST" action="">
+      <label for="m_provider">Attending Provider</label>
+      <input type="text" id="m_provider" name="attending_provider" value="{{ schedule.doctor }}" required>
+
+      <div class="grid-3">
+        <div>
+          <label for="m_bp">Blood Pressure (BP)</label>
+          <input type="text" id="m_bp" name="bp" placeholder="e.g. 120/80">
+        </div>
+        <div>
+          <label for="m_temp">Temperature (°C)</label>
+          <input type="text" id="m_temp" name="temperature" placeholder="e.g. 36.8">
+        </div>
+        <div>
+          <label for="m_weight">Weight (kg)</label>
+          <input type="text" id="m_weight" name="weight_kg" placeholder="e.g. 62.5">
+        </div>
+      </div>
+
+      <label for="m_diagnosis">Findings / Diagnosis <span style="color:#d9534f;">*</span></label>
+      <textarea id="m_diagnosis" name="diagnosis" rows="2" placeholder="Enter clinical findings, screening result, or diagnosis" required></textarea>
+
+      <label for="m_treatment">Treatment / Medicine / Vaccine Dose Given</label>
+      <textarea id="m_treatment" name="treatment" rows="2" placeholder="e.g. Oral prophylaxis completed, Amoxicillin 500mg, Flu Vaccine Dose 1"></textarea>
+
+      <div class="grid-2">
+        <div>
+          <label for="m_disposition">Disposition</label>
+          <select id="m_disposition" name="disposition">
+            {% for d in dispositions %}
+              <option value="{{ d }}">{{ d }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="m_followup">Follow-Up Date (Optional)</label>
+          <input type="date" id="m_followup" name="follow_up_date">
+        </div>
+      </div>
+
+      <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:6px;">
+        <button type="button" class="btn-gray" onclick="closeCompleteModal()">Cancel</button>
+        <button type="submit">Mark as Done &amp; Save Visit</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+  function filterWalkinOptions() {
+    var q = document.getElementById("walkinSearch").value.trim().toLowerCase();
+    var sel = document.getElementById("walkinSelect");
+    for (var i = 1; i < sel.options.length; i++) {
+      var opt = sel.options[i];
+      var txt = opt.getAttribute("data-name") || opt.textContent.toLowerCase();
+      opt.style.display = (!q || txt.indexOf(q) !== -1) ? "" : "none";
+    }
+  }
+
+  function openCompleteModal(attId, name, allergies, priorityGroup) {
+    document.getElementById("modalPatientName").textContent = name;
+    document.getElementById("modalPriorityBadge").textContent = priorityGroup;
+    var alertBox = document.getElementById("modalAllergyAlert");
+    if (allergies && allergies.trim() !== "") {
+      document.getElementById("modalAllergyText").textContent = allergies;
+      alertBox.style.display = "block";
+    } else {
+      alertBox.style.display = "none";
+    }
+    document.getElementById("completeForm").action = "/schedules/{{ schedule.id }}/queue/" + attId + "/complete";
+    document.getElementById("m_provider").value = {{ schedule.doctor|tojson }};
+    document.getElementById("m_bp").value = "";
+    document.getElementById("m_temp").value = "";
+    document.getElementById("m_weight").value = "";
+    document.getElementById("m_diagnosis").value = "";
+    document.getElementById("m_treatment").value = "";
+    document.getElementById("m_disposition").value = "Treated & Discharged";
+    document.getElementById("m_followup").value = "";
+    document.getElementById("completeModal").classList.add("open");
+  }
+
+  function closeCompleteModal() {
+    document.getElementById("completeModal").classList.remove("open");
+  }
+</script>
+{% endblock %}

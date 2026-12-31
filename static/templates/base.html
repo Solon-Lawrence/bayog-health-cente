@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Barangay Bayog Health Center</title>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+{% set ep = request.endpoint %}
+<div class="sidebar">
+  <div class="brand">
+    <img src="{{ url_for('static', filename='images/logo.png') }}" alt="Logo">
+    <span>Bayog<br>Health Center</span>
+  </div>
+  <a class="{{ 'active' if ep == 'dashboard' }}" href="{{ url_for('dashboard') }}">Dashboard</a>
+  <a class="{{ 'active' if ep in ('patients', 'patient_view') }}" href="{{ url_for('patients') }}">Patients</a>
+  <a class="{{ 'active' if ep == 'schedules' }}" href="{{ url_for('schedules') }}">Schedules</a>
+  <a class="{{ 'active' if ep in ('notices', 'notice_print') }}" href="{{ url_for('notices') }}">Notices</a>
+  <a class="{{ 'active' if ep == 'import_records' }}" href="{{ url_for('import_records') }}">Import</a>
+  <div class="bottom">
+    <a class="{{ 'active' if ep == 'change_password' }}" href="{{ url_for('change_password') }}">Change Password</a>
+    <a href="{{ url_for('logout') }}">Logout</a>
+  </div>
+</div>
+<div class="content">
+  <div class="topbar">
+    <span class="who">{{ session.full_name }}</span>
+    <span class="date">{{ today_text }}</span>
+  </div>
+  {% for category, message in get_flashed_messages(with_categories=true) %}
+    <div class="msg">{{ message }}</div>
+  {% endfor %}
+  {% if error %}<div class="err">{{ error }}</div>{% endif %}
+  {% block body %}{% endblock %}
+</div>
+</body>
+</html>

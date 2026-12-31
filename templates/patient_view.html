@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+{% block body %}
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:20px;">
+  <div>
+    <h1 style="margin:0 0 5px 0; font-size:32px; font-weight:600; color:#1b7a65;">Patient Clinical Profile</h1>
+    <p style="margin:0; color:#777;">View demographics, allergies, priority group, and full clinical visit history.</p>
+  </div>
+  <a href="/patients" class="btn btn-gray">← Back to Patients</a>
+</div>
+
+{% if error %}
+  <div class="error">{{ error }}</div>
+{% endif %}
+
+{% if patient %}
+  {% if patient.allergies %}
+    <div class="allergy-banner">
+      <strong>ALLERGY ALERT:</strong> {{ patient.allergies }}
+      <span style="display:block; font-size:12px; margin-top:2px;">Verify before administering any medication, vaccine, or dental anesthesia.</span>
+    </div>
+  {% endif %}
+
+  <div style="display:flex; gap:20px; flex-wrap:wrap; align-items:flex-start;">
+    <!-- Patient Info & Record Walk-In Visit -->
+    <div style="flex:1; min-width:300px; max-width:420px;">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:10px;">
+          <h3 style="margin:0; color:#1b7a65;">{{ patient.full_name }}</h3>
+          {% if patient.verification_status == 'Verified' %}
+            <span class="badge badge-green">Verified</span>
+          {% elif patient.verification_status == 'Pending' %}
+            <span class="badge badge-amber">Pending</span>
+          {% else %}
+            <span class="badge badge-red">Rejected</span>
+          {% endif %}
+        </div>
+
+        <div style="margin-bottom:10px;">
+          <span class="badge {{ 'badge-purple' if (patient.priority_group or 'General') != 'General' else 'badge-blue' }}">
+            Priority Group: {{ patient.priority_group or 'General' }}
+          </span>
+        </div>
+
+        <p style="margin:6px 0; font-size:14px;">
+          <strong>Birthdate:</strong> {{ patient.birthdate|longdate }}
+          <span class="badge badge-gray" style="margin-left:6px;">{{ patient.birthdate|age_label }}</span>
+        </p>
+        <p style="margin:6px 0; font-size:14px;"><strong>Sex:</strong> {{ patient.sex }}</p>
+        <p style="margin:6px 0; font-size:14px;"><strong>Address:</strong> {{ patient.address or 'N/A' }}</p>
+        <p style="margin:6px 0; font-size:14px;"><strong>Contact:</strong> {{ patient.contact or 'N/A' }}</p>
+        <p style="margin:6px 0; font-size:14px;"><strong>Email:</strong> {{ patient.email or 'N/A' }}</p>
+        {% if patient.allergies %}
+          <p style="margin:6px 0; font-size:14px;"><strong>Allergies:</strong> <span class="allergy-tag">{{ patient.allergies }}</span></p>
+        {% else %}
+          <p style="margin:6px 0; font-size:14px;"><strong>Allergies:</strong> None reported</p>
+        {% endif %}
+        {% if patient.rejection_reason %}
+          <p style="margin:8px 0 0; font-size:13px; color:#9b1c1c;"><strong>Rejection Reason:</strong> {{ patient.rejection_reason }}</p>
+        {% endif %}
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0;">Record Walk-In Clinical Visit</h3>
+        <form method="POST" action="/patients/{{ patient.id }}">
+          <div class="grid-2">
+            <div>
+              <label for="visit_date">Visit Date</label>
+              <input type="date" id="visit_date" name="visit_date" value="{{ today }}" max="{{ today_iso }}" required>
+            </div>
+            <div>
+              <label for="attending_provider">Attending Provider</label>
+              <input type="text" id="attending_provider" name="attending_provider" placeholder="e.g. Dr. Yabo / Midwife">
+            </div>
+          </div>
+
+          <label for="reason">Reason / Chief Complaint / Service</label>
+          <input type="text" id="reason" name="reason" placeholder="e.g. Consultation, Fever, Prenatal, Vaccination" required>
+
+          <div class="grid-3">
+            <div>
+              <label for="bp">BP</label>
+              <input type="text" id="bp" name="bp" placeholder="120/80">
+            </div>
+            <div>
+              <label for="temperature">Temp (°C)</label>
+              <input type="text" id="temperature" name="temperature" placeholder="36.8">
+            </div>
+            <div>
+              <label for="weight_kg">Weight (kg)</label>
+              <input type="text" id="weight_kg" name="weight_kg" placeholder="60">
+            </div>
+          </div>
+
+          <label for="diagnosis">Findings / Diagnosis (Optional)</label>
+          <textarea id="diagnosis" name="diagnosis" rows="2" placeholder="Clinical findings or diagnosis"></textarea>
+
+          <label for="treatment">Treatment / Medicine / Vaccine (Optional)</label>
+          <textarea id="treatment" name="treatment" rows="2" placeholder="Prescribed medicine, dose, or care instructions"></textarea>
+
+          <div class="grid-2">
+            <div>
+              <label for="disposition">Disposition</label>
+              <select id="disposition" name="disposition">
+                {% for d in dispositions %}
+                  <option value="{{ d }}">{{ d }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div>
+              <label for="follow_up_date">Follow-Up Date</label>
+              <input type="date" id="follow_up_date" name="follow_up_date">
+            </div>
+          </div>
+
+          <button type="submit" style="width:100%;">Save Clinical Visit</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Visit History -->
+    <div class="card" style="flex:2.2; min-width:360px;">
+      <h3 style="margin-top:0;">Clinical Visit History ({{ visits|length }})</h3>
+      <div style="overflow-x:auto;">
+        <table>
+          <tr>
+            <th>Date &amp; Provider</th>
+            <th>Reason / Service</th>
+            <th>Vitals</th>
+            <th>Diagnosis &amp; Treatment</th>
+            <th>Disposition &amp; Follow-Up</th>
+          </tr>
+          {% for v in visits %}
+            <tr>
+              <td style="white-space:nowrap;">
+                <strong>{{ v.visit_date }}</strong><br>
+                <small style="color:#555;">{{ v.attending_provider or 'Clinic Staff' }}</small>
+              </td>
+              <td>{{ v.reason }}</td>
+              <td style="font-size:12.5px; white-space:nowrap;">
+                {% if v.bp %}<div>BP: <strong>{{ v.bp }}</strong></div>{% endif %}
+                {% if v.temperature %}<div>Temp: <strong>{{ v.temperature }} °C</strong></div>{% endif %}
+                {% if v.weight_kg %}<div>Wt: <strong>{{ v.weight_kg }} kg</strong></div>{% endif %}
+                {% if not (v.bp or v.temperature or v.weight_kg) %}<span style="color:#999;">—</span>{% endif %}
+              </td>
+              <td style="font-size:13px;">
+                {% if v.diagnosis %}<div><strong>Dx:</strong> {{ v.diagnosis }}</div>{% endif %}
+                {% if v.treatment %}<div><strong>Tx:</strong> {{ v.treatment }}</div>{% endif %}
+                {% if not (v.diagnosis or v.treatment) %}<span style="color:#999;">—</span>{% endif %}
+              </td>
+              <td style="font-size:12.5px;">
+                {% set disp = v.disposition or 'Treated & Discharged' %}
+                <span class="badge {{ 'badge-red' if 'Referred' in disp else ('badge-amber' if 'Follow' in disp else 'badge-green') }}">
+                  {{ disp }}
+                </span>
+                {% if v.follow_up_date %}
+                  <div style="margin-top:4px; color:#1b7a65;"><strong>Follow-Up:</strong> {{ v.follow_up_date }}</div>
+                {% endif %}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="5" style="text-align:center; color:#666; padding:18px;">No visits recorded yet.</td></tr>
+          {% endfor %}
+        </table>
+      </div>
+    </div>
+  </div>
+{% endif %}
+{% endblock %}

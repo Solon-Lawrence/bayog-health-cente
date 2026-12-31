@@ -1,0 +1,215 @@
+{% extends "base.html" %}
+{% block body %}
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:20px;">
+  <div>
+    <h1 style="margin:0 0 5px 0; font-size:32px; font-weight:600; color:#1b7a65;">Patients &amp; Resident Verification</h1>
+    <p style="margin:0; color:#777;">Manage verified patients, review pending online self-registrations, and view clinical histories.</p>
+  </div>
+</div>
+
+{% if error %}
+  <div class="error">{{ error }}</div>
+{% endif %}
+
+{% set fd = form_data or {} %}
+
+<div style="display:flex; gap:20px; flex-wrap:wrap; align-items:flex-start;">
+  <!-- Add Patient Form -->
+  <div class="card" style="flex:1; min-width:300px; max-width:400px;">
+    <h3 style="margin-top:0;">Add New Patient (Walk-In / Verified)</h3>
+    <form method="POST" action="/patients">
+      <label for="full_name">Full Name (Last, First M.I.)</label>
+      <input type="text" id="full_name" name="full_name" value="{{ fd.get('full_name', '') }}" placeholder="e.g. Dela Cruz, Juan P." required>
+
+      <label for="birthdate">Birthdate</label>
+      <input type="date" id="birthdate" name="birthdate" value="{{ fd.get('birthdate', '') }}" max="{{ today_iso }}" required>
+
+      <div class="grid-2">
+        <div>
+          <label for="sex">Sex</label>
+          <select id="sex" name="sex" required>
+            <option value="">-- Select --</option>
+            <option value="Male" {{ 'selected' if fd.get('sex') == 'Male' }}>Male</option>
+            <option value="Female" {{ 'selected' if fd.get('sex') == 'Female' }}>Female</option>
+          </select>
+        </div>
+        <div>
+          <label for="purok">Purok (Brgy. Bayog)</label>
+          <select id="purok" name="purok" required>
+            <option value="">-- Select --</option>
+            {% for p in range(1, 11) %}
+              <option value="{{ p }}" {{ 'selected' if fd.get('purok')|string == p|string }}>Purok {{ p }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <label for="priority_group">Priority Group</label>
+      <select id="priority_group" name="priority_group">
+        {% for pg in priority_groups %}
+          <option value="{{ pg }}" {{ 'selected' if fd.get('priority_group', 'General') == pg }}>{{ pg }}</option>
+        {% endfor %}
+      </select>
+
+      <label for="allergies">Known Allergies (Optional)</label>
+      <input type="text" id="allergies" name="allergies" value="{{ fd.get('allergies', '') }}" placeholder="e.g. Penicillin, Seafood (leave blank if none)">
+
+      <div class="grid-2">
+        <div>
+          <label for="contact">Contact Number</label>
+          <input type="text" id="contact" name="contact" value="{{ fd.get('contact', '') }}" placeholder="09XXXXXXXXX">
+        </div>
+        <div>
+          <label for="email">Email (Optional)</label>
+          <input type="email" id="email" name="email" value="{{ fd.get('email', '') }}" placeholder="name@gmail.com">
+        </div>
+      </div>
+
+      <label for="household_id">Household (Optional)</label>
+      <select id="household_id" name="household_id">
+        <option value="">-- None / Not linked --</option>
+        {% for h in households %}
+          <option value="{{ h.id }}" {{ 'selected' if fd.get('household_id')|string == h.id|string }}>{{ h.household_no }} - {{ h.head_name }}</option>
+        {% endfor %}
+      </select>
+
+      <button type="submit" style="width:100%;">Save Verified Patient</button>
+    </form>
+  </div>
+
+  <!-- Patient List & Verification Tabs -->
+  <div class="card" style="flex:2.2; min-width:360px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+      <div class="tab-bar" style="margin:0;">
+        <a href="/patients?status=Verified{% if search %}&search={{ search }}{% endif %}"
+           class="tab-pill {{ 'active' if status_filter == 'Verified' }}">
+          Verified <span class="cnt">{{ counts.Verified }}</span>
+        </a>
+        <a href="/patients?status=Pending{% if search %}&search={{ search }}{% endif %}"
+           class="tab-pill {{ 'active' if status_filter == 'Pending' }}"
+           style="{% if status_filter != 'Pending' and counts.Pending > 0 %}background:#fff3cd; border-color:#f0ad4e; color:#856404;{% endif %}">
+          Pending <span class="cnt">{{ counts.Pending }}</span>
+        </a>
+        <a href="/patients?status=Rejected{% if search %}&search={{ search }}{% endif %}"
+           class="tab-pill {{ 'active' if status_filter == 'Rejected' }}">
+          Rejected <span class="cnt">{{ counts.Rejected }}</span>
+        </a>
+      </div>
+
+      <form method="GET" action="/patients" style="display:flex; gap:8px; margin:0; align-items:center;">
+        <input type="hidden" name="status" value="{{ status_filter }}">
+        <input type="text" name="search" value="{{ search }}" placeholder="Search name, purok, email..." style="margin:0; width:210px;">
+        <button type="submit" class="btn-sm">Search</button>
+        {% if search %}
+          <a href="/patients?status={{ status_filter }}" class="btn btn-sm btn-gray">Clear</a>
+        {% endif %}
+      </form>
+    </div>
+
+    {% if status_filter == 'Pending' %}
+      <p style="font-size:13px; color:#666; margin:0 0 10px;">
+        Online resident registrations awaiting staff verification. Only <strong>Verified</strong> patients appear in service queues and official notices.
+      </p>
+    {% endif %}
+
+    <div style="overflow-x:auto;">
+      <table>
+        <tr>
+          <th>Full Name &amp; Priority</th>
+          <th>Birthdate / Age</th>
+          <th>Purok / Address</th>
+          <th>Contact / Email</th>
+          {% if status_filter == 'Rejected' %}<th>Reason</th>{% endif %}
+          <th>Action</th>
+        </tr>
+        {% for r in rows %}
+          <tr>
+            <td>
+              <strong>{{ r.full_name }}</strong>
+              <div style="margin-top:4px; display:flex; gap:5px; flex-wrap:wrap;">
+                <span class="badge {{ 'badge-purple' if r.priority_group != 'General' else 'badge-gray' }}">{{ r.priority_group or 'General' }}</span>
+                {% if r.allergies %}
+                  <span class="allergy-tag" title="Allergies: {{ r.allergies }}">Allergy: {{ r.allergies }}</span>
+                {% endif %}
+              </div>
+            </td>
+            <td>
+              {{ r.birthdate }}<br>
+              <small style="color:#555;">{{ r.birthdate|age_label }} • {{ r.sex }}</small>
+            </td>
+            <td>{{ r.address or '—' }}</td>
+            <td>
+              <div>{{ r.contact or '—' }}</div>
+              {% if r.email %}<small style="color:#1b7a65;">{{ r.email }}</small>{% endif %}
+            </td>
+            {% if status_filter == 'Rejected' %}
+              <td><small style="color:#9b1c1c;">{{ r.rejection_reason or 'No reason specified' }}</small></td>
+            {% endif %}
+            <td style="white-space:nowrap;">
+              {% if status_filter == 'Pending' %}
+                <form method="POST" action="/patients/{{ r.id }}/verify" style="display:inline;">
+                  <input type="hidden" name="next_status" value="Pending">
+                  <button type="submit" class="btn-sm">Approve</button>
+                </form>
+                <button type="button" class="btn-sm btn-red"
+                        onclick="openRejectModal({{ r.id }}, {{ r.full_name|tojson }})">
+                  Reject
+                </button>
+                <a href="/patients/{{ r.id }}" class="btn btn-sm btn-gray">View</a>
+              {% elif status_filter == 'Rejected' %}
+                <form method="POST" action="/patients/{{ r.id }}/verify" style="display:inline;">
+                  <input type="hidden" name="next_status" value="Rejected">
+                  <button type="submit" class="btn-sm">Approve</button>
+                </form>
+                <a href="/patients/{{ r.id }}" class="btn btn-sm btn-gray">View</a>
+              {% else %}
+                <a href="/patients/{{ r.id }}" class="btn btn-sm">View / Visits</a>
+              {% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr>
+            <td colspan="{{ 6 if status_filter == 'Rejected' else 5 }}" style="color:#666; text-align:center; padding:18px;">
+              No {{ status_filter|lower }} patients found.
+            </td>
+          </tr>
+        {% endfor %}
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Reject Resident Modal -->
+<div id="rejectModal" class="modal-backdrop">
+  <div class="modal-box" style="max-width:440px;">
+    <div class="modal-header">
+      <h3>Reject Resident Registration</h3>
+      <button type="button" class="modal-close" onclick="closeRejectModal()">×</button>
+    </div>
+    <p style="font-size:13.5px; color:#555; margin-top:0;">
+      Rejecting registration for: <strong id="rejectPatientName"></strong>
+    </p>
+    <form id="rejectForm" method="POST" action="">
+      <input type="hidden" name="next_status" value="Pending">
+      <label for="rejection_reason">Rejection Reason (Optional)</label>
+      <textarea id="rejection_reason" name="rejection_reason" rows="3" placeholder="e.g. Not a resident of Brgy. Bayog, duplicate record, incomplete contact info"></textarea>
+      <div style="display:flex; gap:10px; justify-content:flex-end;">
+        <button type="button" class="btn-gray" onclick="closeRejectModal()">Cancel</button>
+        <button type="submit" class="btn-red">Confirm Reject</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+  function openRejectModal(pid, name) {
+    document.getElementById("rejectPatientName").textContent = name;
+    document.getElementById("rejectForm").action = "/patients/" + pid + "/reject";
+    document.getElementById("rejection_reason").value = "";
+    document.getElementById("rejectModal").classList.add("open");
+  }
+  function closeRejectModal() {
+    document.getElementById("rejectModal").classList.remove("open");
+  }
+</script>
+{% endblock %}

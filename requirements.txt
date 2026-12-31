@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+jinja2
+python-multipart
+itsdangerous
+pymysql
+bcrypt
+openpyxl
+python-dotenv
+requests
+email-validator

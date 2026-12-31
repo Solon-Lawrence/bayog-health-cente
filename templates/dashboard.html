@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block body %}
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:20px;">
+  <div>
+    <h1 style="margin:0 0 5px 0; font-size:34px; font-weight:600; color:#1b7a65;">Dashboard</h1>
+    <p style="margin:0; color:#777;">Welcome, {{ session.get('full_name', '') }}. Here is a summary of the health center.</p>
+  </div>
+  <div style="display:flex; gap:10px; flex-wrap:wrap;">
+    {% if s.pending_verifications > 0 %}
+      <a href="/patients/pending" class="btn btn-amber">
+        Review {{ s.pending_verifications }} Pending Resident{{ 's' if s.pending_verifications != 1 else '' }}
+      </a>
+    {% endif %}
+    {% if session.get('role') == 'Admin' %}
+      <a href="/admin/staff" class="btn">Manage Staff</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="stats" style="margin-bottom:20px;">
+  <div class="stat"><div class="num">{{ s.visits_today }}</div>Visits Today</div>
+  <div class="stat"><div class="num">{{ s.visits_month }}</div>Visits This Month</div>
+  <a href="/patients" class="stat"><div class="num">{{ s.patients }}</div>Verified Patients</a>
+  <a href="/patients/pending" class="stat {{ 'stat-warn' if s.pending_verifications > 0 else '' }}">
+    <div class="num">{{ s.pending_verifications }}</div>Pending Verifications
+  </a>
+  <a href="/schedules" class="stat stat-done">
+    <div class="num">{{ s.completed_checkups }}</div>Completed Check-Ups (Done)
+  </a>
+  <div class="stat"><div class="num">{{ s.households }}</div>Households</div>
+  <a href="/schedules" class="stat"><div class="num">{{ s.upcoming }}</div>Upcoming Services</a>
+</div>
+
+<div style="display:flex; gap:20px; flex-wrap:wrap;">
+  <div class="card" style="flex:1; min-width:320px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <h3 style="margin:0;">Upcoming Services</h3>
+      <a href="/schedules" style="font-size:13px; color:#1b7a65; text-decoration:none; font-weight:500;">View All →</a>
+    </div>
+    <table>
+      <tr><th>Service</th><th>Doctor</th><th>Date</th><th>Time</th><th>Queue</th></tr>
+      {% for r in nxt %}
+        <tr>
+          <td>{{ r.service }}</td>
+          <td>{{ r.doctor }}</td>
+          <td>{{ r.sched_date }}</td>
+          <td>{{ r.sched_time|t12 }}</td>
+          <td><a href="/schedules/{{ r.id }}/queue" class="btn btn-sm">Queue</a></td>
+        </tr>
+      {% else %}
+        <tr><td colspan="5">No upcoming services.</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+
+  <div class="card" style="flex:1; min-width:320px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <h3 style="margin:0;">Recent Visits</h3>
+      <a href="/patients" style="font-size:13px; color:#1b7a65; text-decoration:none; font-weight:500;">Patients →</a>
+    </div>
+    <table>
+      <tr><th>Patient</th><th>Date</th><th>Reason / Service</th><th>Disposition</th></tr>
+      {% for v in recent %}
+        <tr>
+          <td><a href="/patients/{{ v.patient_id }}" style="color:#1b7a65; font-weight:500; text-decoration:none;">{{ v.full_name }}</a></td>
+          <td>{{ v.visit_date }}</td>
+          <td>{{ v.reason }}</td>
+          <td><span class="badge badge-green">{{ v.disposition or 'Treated & Discharged' }}</span></td>
+        </tr>
+      {% else %}
+        <tr><td colspan="4">No visits yet.</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+</div>
+{% endblock %}

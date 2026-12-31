@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Resident Online Registration - Barangay Bayog Health Center</title>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: 'Poppins', 'Segoe UI', Arial, sans-serif;
+      background: #f4f7f6; color: #222; min-height: 100vh;
+    }
+    .hero {
+      background: linear-gradient(135deg, #123d32 0%, #1b7a65 100%);
+      color: #fff; padding: 20px 28px;
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px;
+    }
+    .hero-brand { display: flex; align-items: center; gap: 12px; }
+    .hero-brand img {
+      width: 48px; height: 48px; object-fit: contain; background: #fff; border-radius: 50%; padding: 3px;
+    }
+    .hero-brand h1 { margin: 0; font-size: 20px; font-weight: 600; }
+    .hero-brand p { margin: 2px 0 0; font-size: 12.5px; color: #d4efe7; }
+    .staff-link {
+      background: rgba(255,255,255,0.16); color: #fff; text-decoration: none;
+      padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 500;
+      border: 1px solid rgba(255,255,255,0.35);
+    }
+    .staff-link:hover { background: rgba(255,255,255,0.28); }
+
+    .container {
+      max-width: 1180px; margin: 26px auto; padding: 0 20px 40px;
+      display: grid; grid-template-columns: 1.05fr 1fr; gap: 24px; align-items: start;
+    }
+    .card {
+      background: #fff; padding: 24px; border-radius: 14px;
+      box-shadow: 0 3px 12px rgba(0,0,0,0.07);
+    }
+    .card h2 { margin: 0 0 4px; color: #123d32; font-size: 20px; }
+    .card .sub { margin: 0 0 18px; font-size: 13px; color: #666; }
+
+    label { display: block; font-size: 13px; font-weight: 500; color: #2b3a36; margin-bottom: 4px; }
+    .req { color: #d9534f; }
+    input, select, textarea {
+      width: 100%; padding: 10px 12px; border: 1px solid #cfd8d5; border-radius: 8px;
+      font-family: inherit; font-size: 14px; margin-bottom: 13px; background: #fff;
+    }
+    input:focus, select:focus { outline: none; border-color: #1b7a65; box-shadow: 0 0 0 2px rgba(27,122,101,0.18); }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+    .consent-box {
+      display: flex; align-items: flex-start; gap: 10px;
+      background: #f0f7f5; border: 1px solid #cde4dd; border-radius: 10px;
+      padding: 12px; margin: 6px 0 16px; font-size: 12.5px; color: #22443b; line-height: 1.45;
+    }
+    .consent-box input[type="checkbox"] { width: 18px; height: 18px; margin: 2px 0 0; flex-shrink: 0; }
+
+    .btn-submit {
+      width: 100%; background: #1b7a65; color: #fff; border: 0; padding: 12px 18px;
+      border-radius: 10px; font-family: inherit; font-size: 15px; font-weight: 600; cursor: pointer;
+    }
+    .btn-submit:hover { background: #145e4e; }
+
+    .error {
+      background: #f8d7da; color: #721c24; border-left: 4px solid #dc3545;
+      padding: 11px 14px; border-radius: 8px; margin-bottom: 16px; font-size: 13.5px;
+    }
+    .success {
+      background: #d4edda; color: #155724; border-left: 4px solid #1b7a65;
+      padding: 14px 16px; border-radius: 8px; margin-bottom: 16px; font-size: 13.5px; line-height: 1.5;
+    }
+
+    .sched-item {
+      border: 1px solid #e0ece8; border-left: 4px solid #1b7a65;
+      border-radius: 10px; padding: 13px 15px; margin-bottom: 12px; background: #fbfdfc;
+    }
+    .sched-item h3 { margin: 0 0 6px; font-size: 15.5px; color: #123d32; }
+    .sched-meta { font-size: 13px; color: #4a5a55; line-height: 1.55; }
+    .sched-meta strong { color: #1b7a65; }
+    .note-box {
+      background: #eef6f4; padding: 12px 14px; border-radius: 8px;
+      font-size: 12.5px; color: #36524a; margin-top: 14px;
+    }
+
+    @media (max-width: 880px) {
+      .container { grid-template-columns: 1fr; }
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-brand">
+      <img src="/static/images/logo.png" alt="Logo">
+      <div>
+        <h1>Barangay Bayog Health Center</h1>
+        <p>Public Resident Registration &amp; Upcoming Community Health Services</p>
+      </div>
+    </div>
+    <a href="/login" class="staff-link">Staff / Admin Login →</a>
+  </header>
+
+  <main class="container">
+    <!-- Resident Registration Form -->
+    <section class="card">
+      <h2>Resident Self-Registration</h2>
+      <p class="sub">Register online to be included in Barangay Bayog Health Center queues and official health service notices.</p>
+
+      {% if error %}<div class="error">{{ error }}</div>{% endif %}
+      {% if success %}
+        <div class="success">
+          <strong>Registration Received (Pending Verification)</strong><br>
+          {{ success }}
+        </div>
+      {% endif %}
+
+      {% set fd = form_data or {} %}
+      <form method="POST" action="/resident-register">
+        <label for="full_name">Full Name (Last Name, First Name M.I.) <span class="req">*</span></label>
+        <input type="text" id="full_name" name="full_name" value="{{ fd.get('full_name', '') }}" placeholder="e.g. Dela Cruz, Juan P." required>
+
+        <div class="grid-2">
+          <div>
+            <label for="birthdate">Birthdate <span class="req">*</span></label>
+            <input type="date" id="birthdate" name="birthdate" value="{{ fd.get('birthdate', '') }}" max="{{ today_iso }}" required>
+          </div>
+          <div>
+            <label for="sex">Sex <span class="req">*</span></label>
+            <select id="sex" name="sex" required>
+              <option value="">-- Select Sex --</option>
+              <option value="Male" {{ 'selected' if fd.get('sex') == 'Male' }}>Male</option>
+              <option value="Female" {{ 'selected' if fd.get('sex') == 'Female' }}>Female</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div>
+            <label for="purok">Address / Purok (Brgy. Bayog) <span class="req">*</span></label>
+            <select id="purok" name="purok" required>
+              <option value="">-- Select Purok --</option>
+              {% for p in purok_options %}
+                <option value="{{ p }}" {{ 'selected' if fd.get('purok') == p }}>{{ p }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label for="priority_group">Priority Group <span class="req">*</span></label>
+            <select id="priority_group" name="priority_group" required>
+              {% for pg in priority_groups %}
+                <option value="{{ pg }}" {{ 'selected' if (fd.get('priority_group', 'General') == pg) }}>{{ pg }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        <label for="allergies">Known Allergies (Optional)</label>
+        <input type="text" id="allergies" name="allergies" value="{{ fd.get('allergies', '') }}" placeholder="e.g. Penicillin, Seafood, Pollen (leave blank if none)">
+
+        <div class="grid-2">
+          <div>
+            <label for="contact">Contact Number</label>
+            <input type="tel" id="contact" name="contact" value="{{ fd.get('contact', '') }}" placeholder="e.g. 09123456789">
+          </div>
+          <div>
+            <label for="email">Email Address</label>
+            <input type="email" id="email" name="email" value="{{ fd.get('email', '') }}" placeholder="e.g. resident@gmail.com">
+          </div>
+        </div>
+        <p style="margin:-8px 0 12px; font-size:11.5px; color:#556b65;">
+          * Please provide at least a <strong>Contact Number</strong> or an <strong>Email Address</strong> so we can reach you for health notices.
+        </p>
+
+        <label class="consent-box">
+          <input type="checkbox" name="consent" value="1" {{ 'checked' if fd.get('consent') }} required>
+          <span>I consent to Barangay Bayog Health Center storing my health registration details under <strong>RA 10173 (Data Privacy Act)</strong>.</span>
+        </label>
+
+        <button type="submit" class="btn-submit">Submit Resident Registration</button>
+      </form>
+    </section>
+
+    <!-- Upcoming Health Services (Read-Only) -->
+    <aside class="card">
+      <h2>Upcoming Active Health Services</h2>
+      <p class="sub">Official Barangay Bayog Health Center schedules open to verified residents.</p>
+
+      {% if upcoming_schedules %}
+        {% for s in upcoming_schedules %}
+          <div class="sched-item">
+            <h3>{{ s.service }}</h3>
+            <div class="sched-meta">
+              <div><strong>Doctor / Provider:</strong> {{ s.doctor }}</div>
+              <div><strong>Date &amp; Time:</strong> {{ s.sched_date|longdate }} &nbsp;•&nbsp; {{ s.sched_time|t12 }}</div>
+              <div><strong>Venue:</strong> {{ s.place }}</div>
+            </div>
+          </div>
+        {% endfor %}
+      {% else %}
+        <p style="color:#666; font-size:14px;">No upcoming active health services are posted at this time. Please check back soon.</p>
+      {% endif %}
+
+      <div class="note-box">
+        <strong>How Online Registration Works:</strong><br>
+        1. Submit your resident details using the form.<br>
+        2. Health Center staff will review and verify your record.<br>
+        3. Once verified, you can be added to check-up queues and receive official email or printed health notices.
+      </div>
+    </aside>
+  </main>
+</body>
+</html>

@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block body %}
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:20px;">
+  <div>
+    <h1 style="margin:0 0 5px 0; font-size:32px; font-weight:600; color:#1b7a65;">Manage Staff (Admin)</h1>
+    <p style="margin:0; color:#777;">Generate one-time signup codes and manage active or archived staff accounts.</p>
+  </div>
+  <a href="/dashboard" class="btn btn-gray">← Back to Dashboard</a>
+</div>
+
+<!-- Search Bar -->
+<form method="get" action="/admin/staff" style="display:flex; gap:8px; margin-bottom:20px; max-width:520px;">
+  <input type="text" name="q" value="{{ q }}" placeholder="Search by name, username, email, or mobile..." style="margin:0;">
+  <button type="submit" class="btn-blue">Search</button>
+  {% if q %}
+    <a class="btn btn-gray" href="/admin/staff">Clear</a>
+  {% endif %}
+</form>
+
+<!-- One-Time Staff Signup Codes -->
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+    <h3 style="margin:0;">One-Time Staff Signup Codes</h3>
+    <form method="post" action="/admin/staff" style="margin:0;">
+      <input type="hidden" name="action" value="generate_code">
+      <button type="submit">+ Generate New Code</button>
+    </form>
+  </div>
+  {% if codes %}
+    <table>
+      <tr>
+        <th>Code</th><th>Status</th><th>Used By</th><th>Created</th>
+      </tr>
+      {% for c in codes %}
+      <tr>
+        <td><strong>{{ c.code }}</strong></td>
+        <td>
+          {% if c.is_used %}
+            <span class="badge badge-red">Used</span>
+          {% else %}
+            <span class="badge badge-green">Available</span>
+          {% endif %}
+        </td>
+        <td>{{ c.used_by or '—' }}</td>
+        <td>{{ c.created_at }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  {% else %}
+    <p style="color:#666;">No codes generated yet. Click <strong>+ Generate New Code</strong> to create one.</p>
+  {% endif %}
+</div>
+
+<!-- Active Staff -->
+<div class="card">
+  <h3 style="margin-top:0;">Active Staff ({{ active_staff|length }})</h3>
+  {% if active_staff %}
+    <div style="overflow-x:auto;">
+      <table>
+        <tr>
+          <th>Name</th><th>Username</th><th>Email</th><th>Mobile</th><th>Role</th><th>Action</th>
+        </tr>
+        {% for u in active_staff %}
+        <tr>
+          <td>{{ u.full_name }}</td>
+          <td>{{ u.username }}</td>
+          <td>{{ u.email or '—' }}</td>
+          <td>{{ u.phone or '—' }}</td>
+          <td><span class="badge {{ 'badge-purple' if u.role == 'Admin' else 'badge-blue' }}">{{ u.role }}</span></td>
+          <td>
+            {% if u.id != session.get('user_id') %}
+              <form method="post" action="/admin/staff" style="display:inline;">
+                <input type="hidden" name="user_id" value="{{ u.id }}">
+                <input type="hidden" name="action" value="deactivate">
+                <button class="btn-sm btn-red" type="submit" onclick="return confirm('Deactivate {{ u.full_name }}?');">Deactivate</button>
+              </form>
+            {% else %}
+              <em>(You)</em>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </table>
+    </div>
+  {% else %}
+    <p>No active staff found{% if q %} for "{{ q }}"{% endif %}.</p>
+  {% endif %}
+</div>
+
+<!-- Deactivated Archive -->
+<div class="card">
+  <h3 style="margin-top:0;">Deactivated Archive ({{ archived_staff|length }})</h3>
+  {% if archived_staff %}
+    <div style="overflow-x:auto;">
+      <table>
+        <tr>
+          <th>Name</th><th>Username</th><th>Email</th><th>Mobile</th><th>Role</th><th>Date Archived</th><th>Action</th>
+        </tr>
+        {% for u in archived_staff %}
+        <tr>
+          <td>{{ u.full_name }}</td>
+          <td>{{ u.username }}</td>
+          <td>{{ u.email or '—' }}</td>
+          <td>{{ u.phone or '—' }}</td>
+          <td>{{ u.role }}</td>
+          <td>{{ u.archived_at or '—' }}</td>
+          <td style="white-space:nowrap;">
+            <form method="post" action="/admin/staff" style="display:inline;">
+              <input type="hidden" name="user_id" value="{{ u.id }}">
+              <input type="hidden" name="action" value="reactivate">
+              <button class="btn-sm" type="submit">Reactivate</button>
+            </form>
+            <form method="post" action="/admin/staff" style="display:inline; margin-left:4px;">
+              <input type="hidden" name="user_id" value="{{ u.id }}">
+              <input type="hidden" name="action" value="delete">
+              <button class="btn-sm btn-red" type="submit" onclick="return confirm('PERMANENTLY DELETE {{ u.full_name }}? This cannot be undone!');">Delete</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </table>
+    </div>
+  {% else %}
+    <p>No deactivated accounts found{% if q %} for "{{ q }}"{% endif %}.</p>
+  {% endif %}
+</div>
+{% endblock %}

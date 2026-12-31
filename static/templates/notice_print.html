@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block body %}
+{% if not schedule %}
+  <div class="err">Schedule not found.</div>
+{% else %}
+<div class="no-print" style="margin-bottom:15px;">
+  <button onclick="window.print()">Print</button>
+  <a class="btn" href="{{ url_for('notices', schedule=sid) }}">Back</a>
+</div>
+{% for n in rows %}
+  <div class="notice">
+    <h3>Barangay Bayog Health Center</h3>
+    <div class="sub">HEALTH SERVICE NOTICE</div>
+    <p>
+      To: <b>{{ n.head_name }}</b><br>
+      Household No.: {{ n.household_no }}<br>
+      Address: {{ n.address }}
+    </p>
+    <p>You are invited to the following health service:</p>
+    <table>
+      <tr><td><b>Service</b></td><td>{{ schedule.service }}</td></tr>
+      <tr><td><b>Doctor</b></td><td>{{ schedule.doctor }}</td></tr>
+      <tr><td><b>Date</b></td><td>{{ schedule.sched_date|longdate }}</td></tr>
+      <tr><td><b>Time</b></td><td>{{ schedule.sched_time|t12 }}</td></tr>
+      <tr><td><b>Place</b></td><td>{{ schedule.place }}</td></tr>
+    </table>
+    <p>Please come on time. Thank you!</p>
+  </div>
+{% endfor %}
+{% endif %}
+{% endblock %}

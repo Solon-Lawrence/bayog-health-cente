@@ -1,0 +1,258 @@
+{% extends "base.html" %}
+{% block body %}
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:20px;">
+  <div>
+    <h1 style="margin:0 0 5px 0; font-size:32px; font-weight:600; color:#1b7a65;">Official Health Notices</h1>
+    <p style="margin:0; color:#777;">Filter verified residents &amp; households by Purok or Priority Group, send non-blocking email notices, or print paper slips.</p>
+  </div>
+</div>
+
+{% if error %}
+  <div class="error">{{ error }}</div>
+{% endif %}
+
+{% if not email_configured %}
+  <div style="background:#fff3cd; color:#856404; border-left:4px solid #f0ad4e; padding:10px 14px; border-radius:8px; margin-bottom:16px; font-size:13px;">
+    <strong>Email Delivery Notice:</strong> Configure <code>BAYOG_GMAIL_SENDER</code> and <code>BAYOG_GMAIL_APP_PASSWORD</code> in your <code>.env</code> file to send real Gmail notices. Paper printing works offline anytime.
+  </div>
+{% endif %}
+
+<!-- Step 1: Select Schedule & Filters -->
+<div class="card">
+  <h3 style="margin-top:0;">1. Select Schedule &amp; Filter Recipients</h3>
+  <form method="GET" action="/notices" style="display:grid; grid-template-columns: 2fr 1fr 1fr auto; gap:10px; align-items:end;">
+    <div>
+      <label for="schedule">Schedule</label>
+      <select id="schedule" name="schedule" style="margin-bottom:0;" required>
+        <option value="">-- Select a Schedule --</option>
+        {% for s in all_schedules %}
+          <option value="{{ s.id }}" {{ 'selected' if s.id == sid }}>
+            {{ s.service }} — {{ s.sched_date }} ({{ s.status }})
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="purok">Purok Filter</label>
+      <select id="purok" name="purok" style="margin-bottom:0;">
+        <option value="">All Puroks</option>
+        {% for i in range(1, 11) %}
+          {% set pval = 'Purok ' ~ i %}
+          <option value="{{ pval }}" {{ 'selected' if purok_filter == pval }}>Purok {{ i }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="priority_group">Priority Group</label>
+      <select id="priority_group" name="priority_group" style="margin-bottom:0;">
+        <option value="">All Priority Groups</option>
+        {% for pg in priority_groups %}
+          <option value="{{ pg }}" {{ 'selected' if priority_filter == pg }}>{{ pg }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <button type="submit" style="width:100%;">Load / Filter</button>
+    </div>
+  </form>
+</div>
+
+{% if schedule %}
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px; margin-bottom:14px;">
+    <div>
+      <h3 style="margin:0; color:#1b7a65;">{{ schedule.service }}</h3>
+      <p style="margin:4px 0 0; font-size:13px; color:#555;">
+        {{ schedule.doctor }} &nbsp;|&nbsp; {{ schedule.sched_date|longdate }} at {{ schedule.sched_time|t12 }} &nbsp;|&nbsp; {{ schedule.place }}
+      </p>
+    </div>
+
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      {% if schedule.status == 'Active' %}
+        <form method="POST" action="/notices" style="margin:0;">
+          <input type="hidden" name="action" value="prepare">
+          <input type="hidden" name="schedule_id" value="{{ sid }}">
+          <input type="hidden" name="purok" value="{{ purok_filter }}">
+          <input type="hidden" name="priority_group" value="{{ priority_filter }}">
+          <button type="submit">Prepare Notices (Verified &amp; Households)</button>
+        </form>
+      {% endif %}
+      <a href="/notices?schedule={{ sid }}{% if purok_filter %}&purok={{ purok_filter }}{% endif %}{% if priority_filter %}&priority_group={{ priority_filter }}{% endif %}" class="btn btn-outline">↻ Refresh Status</a>
+    </div>
+  </div>
+
+  {% if rows %}
+    <!-- Summary + Bulk Action Bar -->
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; background:#f4f8f7; padding:12px 14px; border-radius:10px; margin-bottom:14px;">
+      <div style="font-size:13px; color:#333; display:flex; gap:14px; flex-wrap:wrap;">
+        <span><strong>Showing:</strong> {{ rows|length }}</span>
+        <span><strong>Selected:</strong> <span id="selectedCount">0</span></span>
+        <span><strong>Emails Sent:</strong> <span style="color:#1b7a65; font-weight:600;">{{ sent_count }}</span></span>
+        <span><strong>Failed:</strong> <span style="color:#c0392b; font-weight:600;">{{ failed_count }}</span></span>
+        <span><strong>Received:</strong> {{ received }}/{{ rows|length }}</span>
+      </div>
+
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button type="button" class="btn-sm" onclick="submitEmailSelected()">Email Selected</button>
+
+        <form method="POST" action="/notices/email-unsent" style="margin:0; display:inline;">
+          <input type="hidden" name="schedule_id" value="{{ sid }}">
+          <input type="hidden" name="purok" value="{{ purok_filter }}">
+          <input type="hidden" name="priority_group" value="{{ priority_filter }}">
+          <button type="submit" class="btn-sm btn-blue">Email All Unsent (Filtered)</button>
+        </form>
+
+        <button type="button" class="btn-sm btn-gray" onclick="printSelected()">Print Selected (Paper Fallback)</button>
+      </div>
+    </div>
+
+    <!-- Hidden form for Email Selected -->
+    <form id="emailSelectedForm" method="POST" action="/notices/email-selected" style="display:none;">
+      <input type="hidden" name="schedule_id" value="{{ sid }}">
+      <input type="hidden" name="purok" value="{{ purok_filter }}">
+      <input type="hidden" name="priority_group" value="{{ priority_filter }}">
+      <div id="emailSelectedInputs"></div>
+    </form>
+
+    <div style="overflow-x:auto;">
+      <table>
+        <tr>
+          <th style="width:42px; text-align:center;">
+            <input type="checkbox" id="selectAllBox" title="Select All Visible Rows" onchange="toggleSelectAll(this)">
+          </th>
+          <th>Recipient</th>
+          <th>Purok / Address</th>
+          <th>Priority Group</th>
+          <th>Email / Contact</th>
+          <th>Email Delivery</th>
+          <th>Received</th>
+          <th>Action</th>
+        </tr>
+        {% for r in rows %}
+          <tr>
+            <td style="text-align:center;">
+              <input type="checkbox" class="notice-check" value="{{ r.id }}" onchange="updateSelectionCount()">
+            </td>
+            <td>
+              <strong>{{ r.recipient_name }}</strong>
+              {% if r.household_no %}
+                <div><small style="color:#666;">Household {{ r.household_no }}</small></div>
+              {% endif %}
+            </td>
+            <td>{{ r.address }}</td>
+            <td>
+              <span class="badge {{ 'badge-purple' if r.priority_group != 'General' else 'badge-gray' }}">
+                {{ r.priority_group }}
+              </span>
+            </td>
+            <td style="font-size:12.5px;">
+              {% if r.email %}
+                <div style="color:#1b7a65;">{{ r.email }}</div>
+              {% else %}
+                <div style="color:#888;"><em>No email (paper fallback)</em></div>
+              {% endif %}
+              {% if r.contact %}<small style="color:#666;">{{ r.contact }}</small>{% endif %}
+            </td>
+            <td>
+              {% if r.email_status == 'Sent' %}
+                <span class="badge badge-green">Sent</span>
+                {% if r.emailed_at %}<div style="font-size:11px; color:#555; margin-top:2px;">{{ r.emailed_at }}</div>{% endif %}
+              {% elif r.email_status == 'Failed' %}
+                <span class="badge badge-red" title="{{ r.email_error }}">Failed</span>
+                {% if r.email_error %}
+                  <div style="font-size:11px; color:#9b1c1c; max-width:200px; margin-top:2px;">{{ r.email_error }}</div>
+                {% endif %}
+              {% else %}
+                <span class="badge badge-gray">Not Sent</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if r.received %}
+                <span class="badge badge-green">Received</span>
+              {% else %}
+                <span class="badge badge-amber">Pending</span>
+              {% endif %}
+            </td>
+            <td>
+              <form method="POST" action="/notices" style="margin:0;">
+                <input type="hidden" name="action" value="toggle">
+                <input type="hidden" name="schedule_id" value="{{ sid }}">
+                <input type="hidden" name="notice_id" value="{{ r.id }}">
+                <input type="hidden" name="purok" value="{{ purok_filter }}">
+                <input type="hidden" name="priority_group" value="{{ priority_filter }}">
+                <button type="submit" class="btn-sm {{ 'btn-gray' if r.received else '' }}">
+                  {{ 'Mark Pending' if r.received else 'Mark Received' }}
+                </button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </table>
+    </div>
+  {% else %}
+    <p style="color:#666; font-size:14px;">
+      No notices found for this schedule and filter. Click <strong>Prepare Notices (Verified &amp; Households)</strong> above to generate them.
+    </p>
+  {% endif %}
+</div>
+
+<script>
+  function getCheckedIds() {
+    var ids = [];
+    document.querySelectorAll(".notice-check:checked").forEach(function (cb) {
+      ids.push(cb.value);
+    });
+    return ids;
+  }
+
+  function updateSelectionCount() {
+    var all = document.querySelectorAll(".notice-check");
+    var checked = document.querySelectorAll(".notice-check:checked");
+    var cnt = document.getElementById("selectedCount");
+    if (cnt) cnt.textContent = checked.length;
+    var master = document.getElementById("selectAllBox");
+    if (master) {
+      master.checked = all.length > 0 && checked.length === all.length;
+      master.indeterminate = checked.length > 0 && checked.length < all.length;
+    }
+  }
+
+  function toggleSelectAll(master) {
+    document.querySelectorAll(".notice-check").forEach(function (cb) {
+      cb.checked = master.checked;
+    });
+    updateSelectionCount();
+  }
+
+  function submitEmailSelected() {
+    var ids = getCheckedIds();
+    if (ids.length === 0) {
+      alert("Please check at least one recipient row first (or use 'Email All Unsent').");
+      return;
+    }
+    var container = document.getElementById("emailSelectedInputs");
+    container.innerHTML = "";
+    ids.forEach(function (id) {
+      var inp = document.createElement("input");
+      inp.type = "hidden";
+      inp.name = "notice_ids";
+      inp.value = id;
+      container.appendChild(inp);
+    });
+    document.getElementById("emailSelectedForm").submit();
+  }
+
+  function printSelected() {
+    var ids = getCheckedIds();
+    var params = new URLSearchParams();
+    if (ids.length > 0) {
+      params.set("ids", ids.join(","));
+    }
+    {% if purok_filter %}params.set("purok", {{ purok_filter|tojson }});{% endif %}
+    {% if priority_filter %}params.set("priority_group", {{ priority_filter|tojson }});{% endif %}
+    var url = "/notices/print/{{ sid }}" + (params.toString() ? "?" + params.toString() : "");
+    window.open(url, "_blank");
+  }
+</script>
+{% endif %}
+{% endblock %}

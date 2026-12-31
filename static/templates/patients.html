@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block body %}
+<h2>Patients</h2>
+
+<div class="card">
+  <h3>Add New Patient</h3>
+  <form method="POST">
+    <label>Full Name <i style="font-size:13px; color:#666;">(Last name, First name, Middle name - optional)</i></label>
+    <input type="text" name="full_name" placeholder="Example: Dela Cruz, Juan, Santos" required>
+    <label>Birthdate</label>
+    <input type="date" name="birthdate" required>
+    <label>Sex</label>
+    <select name="sex" required>
+      <option value="">-- Choose --</option>
+      <option>Male</option>
+      <option>Female</option>
+    </select>
+    <label>Contact Number</label>
+    <input type="text" name="contact">
+    <label>Address / Household <i style="font-size:13px; color:#666;">(Purok/Sitio/Barangay)</i></label>
+    <div style="display:flex; gap:8px;">
+      <select name="purok" required style="flex:1;">
+        <option value="">-- Choose Purok --</option>
+        {% for i in range(1, 11) %}<option value="{{ i }}">Purok {{ i }}</option>{% endfor %}
+      </select>
+      <input type="text" value="Brgy. Bayog" readonly style="flex:1; background:#eee;">
+      <select name="household_id" style="flex:1;">
+        <option value="">-- Household (optional) --</option>
+        {% for h in households %}<option value="{{ h.id }}">{{ h.household_no }} - {{ h.head_name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div style="text-align:right;">
+      <button type="button" onclick="reviewForm()">Review</button>
+      <button type="submit">Save Patient</button>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <h3>Search Patients</h3>
+  <form method="GET">
+    <input type="text" name="search" placeholder="Type a name..." value="{{ search }}">
+    <button type="submit">Search</button>
+  </form>
+  <br>
+  <table>
+    <tr><th>Name</th><th>Birthdate</th><th>Sex</th><th>Contact</th><th>Action</th></tr>
+    {% for p in rows %}
+      <tr>
+        <td>{{ p.full_name }}</td><td>{{ p.birthdate }}</td><td>{{ p.sex }}</td><td>{{ p.contact }}</td>
+        <td><a href="{{ url_for('patient_view', pid=p.id) }}">View Visits</a></td>
+      </tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div id="reviewModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.5); justify-content:center; align-items:center; z-index:999;">
+  <div style="background:white; padding:25px; border-radius:8px; width:420px; max-width:90%;">
+    <h3 style="margin-top:0; color:#1b7a65;">Please review the information</h3>
+    <table id="reviewTable"></table>
+    <p id="reviewMsg"></p>
+    <div style="text-align:right;">
+      <button type="button" class="btn-red" onclick="closeReview()">Edit</button>
+      <button type="button" id="confirmBtn" onclick="field('full_name').form.submit()">Confirm and Save</button>
+    </div>
+  </div>
+</div>
+<script>
+function field(name) { return document.getElementsByName(name)[0]; }
+function reviewForm() {
+  var household = field("household_id");
+  var items = [
+    ["Full Name", field("full_name").value.trim(), true],
+    ["Birthdate", field("birthdate").value, true],
+    ["Sex", field("sex").value, true],
+    ["Contact Number", field("contact").value.trim(), false],
+    ["Address", field("purok").value ? "Purok " + field("purok").value + ", Brgy. Bayog" : "", true],
+    ["Household", household.value ? household.options[household.selectedIndex].text : "None", false]
+  ];
+  var table = document.getElementById("reviewTable");
+  table.innerHTML = "";
+  var missing = 0;
+  items.forEach(function (item) {
+    var row = table.insertRow();
+    row.insertCell().textContent = item[0];
+    var cell = row.insertCell();
+    if (item[1] === "" && item[2]) {
+      cell.textContent = "MISSING"; cell.style.color = "red"; cell.style.fontWeight = "bold"; missing++;
+    } else if (item[1] === "") {
+      cell.textContent = "(blank)"; cell.style.color = "#888";
+    } else { cell.textContent = item[1]; }
+  });
+  var msg = document.getElementById("reviewMsg");
+  var confirmBtn = document.getElementById("confirmBtn");
+  if (missing > 0) {
+    msg.textContent = "Something is missing. Click Edit and fill it in."; msg.style.color = "red"; confirmBtn.style.display = "none";
+  } else {
+    msg.textContent = "Everything is complete. Click Confirm and Save."; msg.style.color = "green"; confirmBtn.style.display = "inline-block";
+  }
+  document.getElementById("reviewModal").style.display = "flex";
+}
+function closeReview() { document.getElementById("reviewModal").style.display = "none"; }
+field("full_name").form.addEventListener("keydown", function (e) { if (e.key === "Enter") e.preventDefault(); });
+</script>
+{% endblock %}

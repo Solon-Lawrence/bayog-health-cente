@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Staff Login - Barangay Bayog Health Center</title>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; justify-content: center; align-items: center; padding: 24px;
+      font-family: 'Poppins', 'Segoe UI', Arial, sans-serif; color: #fff; overflow-x: hidden;
+      background: radial-gradient(circle at 15% 20%, #25604f 0%, transparent 45%),
+                  radial-gradient(circle at 85% 85%, #1f5646 0%, transparent 50%),
+                  #123d32;
+    }
+    .bubble { position: fixed; border-radius: 50%; background: rgba(255,255,255,0.07); pointer-events: none; }
+    .b1 { width: 160px; height: 160px; top: 6%; left: 5%; }
+    .b2 { width: 90px; height: 90px; top: 70%; left: 10%; }
+    .b3 { width: 220px; height: 220px; bottom: 4%; right: 4%; }
+    .b4 { width: 70px; height: 70px; top: 12%; right: 12%; }
+
+    .card {
+      position: relative; z-index: 1; width: 100%; max-width: 1000px; min-height: 600px;
+      display: grid; grid-template-columns: 1.15fr 0.85fr;
+      background: #2b5f50; border-radius: 30px; overflow: hidden;
+      box-shadow: 0 25px 60px rgba(0,0,0,0.35);
+    }
+
+    .left { position: relative; padding: 30px 34px; color: #1b7a65; display: flex; flex-direction: column; justify-content: space-between; }
+    .shape { position: absolute; top: 0; left: 0; width: 112%; height: 100%; z-index: 0; }
+    .left > *:not(.shape) { position: relative; z-index: 1; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand img { width: 46px; height: 46px; object-fit: contain; }
+    .brand span { font-weight: 600; font-size: 14px; line-height: 1.3; color: #1b7a65; }
+    .art { width: 100%; max-width: 380px; margin: 0 auto; display: block; }
+    .copy { font-size: 11px; color: #7a8f89; }
+
+    .right { position: relative; z-index: 2; padding: 34px 50px 30px 20px; display: flex; flex-direction: column; justify-content: center; }
+    .tabs {
+      display: flex; gap: 6px; background: rgba(0,0,0,0.22); padding: 4px;
+      border-radius: 999px; margin-bottom: 16px;
+    }
+    .tab {
+      flex: 1; text-align: center; padding: 8px 10px; border-radius: 999px;
+      font-size: 13px; font-weight: 500; color: #cfe6df; text-decoration: none;
+    }
+    .tab.active { background: #7cc7b4; color: #0f3d33; font-weight: 600; }
+
+    .right h1 { margin: 0 0 4px; font-size: 28px; font-weight: 600; }
+    .right .sub { margin: 0 0 14px; font-size: 12px; color: #cfe6df; }
+    label { display: block; font-size: 12px; margin: 8px 0 3px; font-weight: 500; }
+    .field { position: relative; }
+    input[type="text"], input[type="email"], input[type="tel"], input[type="password"] {
+      width: 100%; padding: 10px 16px; border: 0; border-radius: 999px; outline: none;
+      background: rgba(0,0,0,0.28); color: #fff; font-family: inherit; font-size: 13px;
+    }
+    input::placeholder { color: #a9c9bf; }
+    input:focus { box-shadow: 0 0 0 2px #7cc7b4; }
+    .hint { display: block; font-size: 11px; color: #cfe6df; margin: 4px 0 2px 6px; }
+    .toggle {
+      position: absolute; right: 12px; top: 50%; transform: translateY(-50%);
+      background: none; border: 0; color: #a9c9bf; font-family: inherit; font-size: 12px; cursor: pointer; padding: 4px 6px;
+    }
+    .row-link { text-align: right; margin-top: 8px; }
+    .row-link a, .switch-text a { color: #93d6c4; font-size: 12px; text-decoration: none; }
+    .row-link a:hover, .switch-text a:hover { text-decoration: underline; }
+    .btn {
+      width: 100%; margin-top: 16px; padding: 12px; border: 0; border-radius: 999px; cursor: pointer;
+      background: #7cc7b4; color: #0f3d33; font-family: inherit; font-size: 14px; font-weight: 600;
+    }
+    .btn:hover { background: #93d6c4; }
+    .resident-cta {
+      display: block; margin-top: 16px; padding: 11px 14px; border-radius: 14px;
+      background: rgba(255,255,255,0.12); border: 1px solid rgba(147,214,196,0.55);
+      color: #e8fff9; text-decoration: none; text-align: center; font-size: 12.5px; line-height: 1.4;
+      transition: background 0.15s;
+    }
+    .resident-cta:hover { background: rgba(124,199,180,0.28); }
+    .resident-cta strong { display: block; color: #9ff0db; font-size: 13px; margin-bottom: 2px; }
+    .error { background: rgba(224,74,74,0.22); border: 1px solid rgba(255,140,140,0.6); color: #ffd9d9; padding: 9px 12px; border-radius: 12px; font-size: 12px; margin: 0 0 8px; }
+    .success { background: rgba(124,199,180,0.22); border: 1px solid rgba(147,214,196,0.7); color: #e6fff8; padding: 9px 12px; border-radius: 12px; font-size: 12px; margin: 0 0 8px; }
+    .switch-text { margin-top: 12px; text-align: center; font-size: 12px; color: #cfe6df; }
+    .foot { margin-top: 14px; text-align: center; font-size: 11px; color: #a9c9bf; }
+
+    @media (max-width: 820px) {
+      .card { grid-template-columns: 1fr; min-height: 0; }
+      .shape, .art, .copy { display: none; }
+      .left { padding: 28px 28px 0; }
+      .brand span { color: #fff; }
+      .right { padding: 24px 28px 32px; }
+      .right h1 { font-size: 24px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="bubble b1"></div><div class="bubble b2"></div><div class="bubble b3"></div><div class="bubble b4"></div>
+
+  <div class="card">
+    <div class="left">
+      <svg class="shape" viewBox="0 0 640 580" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 40 Q0 0 40 0 H400 C470 0 470 120 430 200 C390 280 520 330 480 430 C450 510 520 580 440 580 H40 Q0 580 0 540 Z" fill="#ffffff"/>
+      </svg>
+
+      <div class="brand">
+        <img src="/static/images/logo.png" alt="Bayog Health Center logo">
+        <span>Barangay Bayog<br>Health Center</span>
+      </div>
+
+      <svg class="art" viewBox="0 0 360 300" role="img" aria-label="Health center building with a pulse card">
+        <ellipse cx="180" cy="160" rx="158" ry="125" fill="#e6f3ef"/>
+        <ellipse cx="180" cy="165" rx="118" ry="96" fill="#d3eae3"/>
+        <ellipse cx="180" cy="256" rx="135" ry="13" fill="#bfe0d6"/>
+        <rect x="58" y="208" width="6" height="42" rx="3" fill="#8a6a4f"/>
+        <circle cx="61" cy="192" r="27" fill="#2f8f77"/>
+        <circle cx="48" cy="208" r="17" fill="#3aa088"/>
+        <rect x="296" y="214" width="6" height="36" rx="3" fill="#8a6a4f"/>
+        <circle cx="299" cy="200" r="23" fill="#2f8f77"/>
+        <circle cx="311" cy="212" r="15" fill="#3aa088"/>
+        <rect x="108" y="132" width="144" height="122" rx="6" fill="#f7fbfa"/>
+        <rect x="222" y="132" width="30" height="122" rx="6" fill="#e3f0ec"/>
+        <polygon points="98,134 180,90 262,134" fill="#1b7a65"/>
+        <circle cx="180" cy="117" r="17" fill="#ffffff"/>
+        <rect x="176" y="106" width="8" height="22" rx="2" fill="#e04a4a"/>
+        <rect x="169" y="113" width="22" height="8" rx="2" fill="#e04a4a"/>
+        <rect x="122" y="162" width="30" height="30" rx="4" fill="#bfe3d8"/>
+        <line x1="137" y1="162" x2="137" y2="192" stroke="#f7fbfa" stroke-width="2"/>
+        <line x1="122" y1="177" x2="152" y2="177" stroke="#f7fbfa" stroke-width="2"/>
+        <rect x="208" y="162" width="30" height="30" rx="4" fill="#bfe3d8"/>
+        <line x1="223" y1="162" x2="223" y2="192" stroke="#e3f0ec" stroke-width="2"/>
+        <line x1="208" y1="177" x2="238" y2="177" stroke="#e3f0ec" stroke-width="2"/>
+        <rect x="164" y="206" width="32" height="48" rx="4" fill="#1b7a65"/>
+        <circle cx="190" cy="231" r="2.5" fill="#e6f3ef"/>
+        <rect x="24" y="52" width="104" height="44" rx="12" fill="#ffffff" stroke="#bfe0d6" stroke-width="2"/>
+        <polyline points="36,76 52,76 60,62 71,90 80,68 87,76 116,76" fill="none" stroke="#e04a4a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+        <g transform="translate(262 46) rotate(10)">
+          <rect x="0" y="8" width="52" height="38" rx="7" fill="#2b5f50"/>
+          <path d="M16 8 V3 Q16 0 19 0 H33 Q36 0 36 3 V8" fill="none" stroke="#2b5f50" stroke-width="4"/>
+          <rect x="23" y="17" width="6" height="20" rx="2" fill="#ffffff"/>
+          <rect x="16" y="24" width="20" height="6" rx="2" fill="#ffffff"/>
+        </g>
+        <circle cx="48" cy="126" r="7" fill="#ffffff" opacity="0.7"/>
+        <circle cx="318" cy="150" r="9" fill="#ffffff" opacity="0.7"/>
+        <circle cx="140" cy="60" r="5" fill="#ffffff" opacity="0.8"/>
+      </svg>
+
+      <div class="copy">© Barangay Bayog Health Center</div>
+    </div>
+
+    <div class="right">
+      {% set current = mode or 'login' %}
+
+      <div class="tabs">
+        <a href="/login" class="tab {{ 'active' if current == 'login' }}">Sign In</a>
+        <a href="/register" class="tab {{ 'active' if current == 'register' }}">Sign Up</a>
+      </div>
+
+      {% if error %}<p class="error">{{ error }}</p>{% endif %}
+      {% if success %}<p class="success">{{ success }}</p>{% endif %}
+
+      {% if current == 'register' %}
+        <h1>Sign Up</h1>
+        <p class="sub">Register your staff account with email &amp; mobile for OTP recovery.</p>
+        {% set fd = form_data or {} %}
+        <form method="POST" action="/register">
+          <label for="full_name">Full Name</label>
+          <input type="text" id="full_name" name="full_name" value="{{ fd.get('full_name', '') }}" placeholder="e.g. Maria Santos" required autofocus>
+          <label for="reg_username">Username</label>
+          <input type="text" id="reg_username" name="username" value="{{ fd.get('username', '') }}" placeholder="Choose a username" required>
+          <label for="reg_email">Email Address</label>
+          <input type="email" id="reg_email" name="email" value="{{ fd.get('email', '') }}" placeholder="name@example.com" required>
+          <label for="reg_phone">Mobile Number</label>
+          <input type="tel" id="reg_phone" name="phone" value="{{ fd.get('phone', '') }}" placeholder="09XXXXXXXXX" maxlength="11" minlength="11" pattern="[0-9]{11}" title="Please enter an exact 11-digit mobile number (e.g. 09123456789)" required>
+
+          <label for="staff_code">Health Center Staff Code</label>
+          <input type="password" id="staff_code" name="staff_code" placeholder="Enter your authorized staff code" autocomplete="off" required>
+
+          <small class="hint">Forgot the code? Ask the Health Center Admin to verify your identity.</small>
+          <label for="reg_password">Password (min. 8 characters)</label>
+          <div class="field">
+            <input type="password" id="reg_password" name="password" placeholder="Create a password" required>
+            <button type="button" class="toggle" data-target="reg_password">Show</button>
+          </div>
+          <label for="reg_confirm">Confirm Password</label>
+          <input type="password" id="reg_confirm" name="confirm" placeholder="Repeat your password" required>
+          <button type="submit" class="btn">Create Account</button>
+        </form>
+        <div class="switch-text">Already have an account? <a href="/login">Sign In</a></div>
+
+      {% elif current == 'forgot' %}
+        <h1>Forgot Password</h1>
+        <p class="sub">Enter your registered email or mobile number. A 6-digit OTP will be sent to your Gmail.</p>
+        <form method="POST" action="/forgot-password">
+          <input type="hidden" name="step" value="request">
+          <label for="contact">Email or Mobile Number</label>
+          <input type="text" id="contact" name="contact" placeholder="name@example.com or 09XXXXXXXXX" required autofocus>
+          <button type="submit" class="btn">Send OTP</button>
+        </form>
+        <div class="switch-text"><a href="/login">Back to Login</a></div>
+
+      {% elif current == 'verify_otp' %}
+        <h1>Enter OTP</h1>
+        <p class="sub">Check your Gmail inbox or spam folder ({{ contact }}) and set a new password.</p>
+        <form method="POST" action="/forgot-password">
+          <input type="hidden" name="step" value="verify">
+          <label for="otp">6-Digit OTP Code</label>
+          <input type="text" id="otp" name="otp" placeholder="Enter 6-digit OTP" maxlength="6" required autofocus>
+          <label for="fg_new">New Password (min. 8 characters)</label>
+          <div class="field">
+            <input type="password" id="fg_new" name="new_password" placeholder="Enter new password" required>
+            <button type="button" class="toggle" data-target="fg_new">Show</button>
+          </div>
+          <label for="fg_confirm">Confirm New Password</label>
+          <input type="password" id="fg_confirm" name="confirm_password" placeholder="Repeat new password" required>
+          <button type="submit" class="btn">Verify OTP &amp; Reset Password</button>
+        </form>
+        <div class="switch-text"><a href="/forgot-password">Resend OTP</a></div>
+
+      {% else %}
+        <h1>Sign In</h1>
+        <p class="sub">Staff &amp; Admin login to manage patients, schedules, and notices.</p>
+        <form method="POST" action="/login">
+          <label for="username">Username</label>
+          <input type="text" id="username" name="username" placeholder="Enter your username" autocomplete="username" required autofocus>
+          <label for="password">Password</label>
+          <div class="field">
+            <input type="password" id="password" name="password" placeholder="Enter your password" autocomplete="current-password" required>
+            <button type="button" class="toggle" data-target="password">Show</button>
+          </div>
+          <div class="row-link">
+            <a href="/forgot-password">Forgot password?</a>
+          </div>
+          <button type="submit" class="btn">Sign In</button>
+        </form>
+        <div class="switch-text">Don't have an account? <a href="/register">Sign Up</a></div>
+      {% endif %}
+
+      <a href="/resident-register" class="resident-cta">
+        <strong>Resident of Brgy. Bayog?</strong>
+        Register Online &amp; View Upcoming Health Services →
+      </a>
+
+      <div class="foot">Powered by the Bayog Health Center System</div>
+    </div>
+  </div>
+
+  <script>
+    document.querySelectorAll(".toggle").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var input = document.getElementById(btn.getAttribute("data-target"));
+        var show = input.type === "password";
+        input.type = show ? "text" : "password";
+        btn.textContent = show ? "Hide" : "Show";
+      });
+    });
+  </script>
+</body>
+</html>

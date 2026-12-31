@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block body %}
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:20px;">
+  <div>
+    <h1 style="margin:0 0 5px 0; font-size:32px; font-weight:600; color:#1b7a65;">Import / Export</h1>
+    <p style="margin:0; color:#777;">Upload CSV or Excel (.xlsx) files, or download records as CSV.</p>
+  </div>
+</div>
+
+{% if error %}
+  <div class="error">{{ error }}</div>
+{% endif %}
+
+{% if result %}
+  <div class="msg">
+    <strong>Import Finished:</strong>
+    {{ result.imported }} imported, {{ result.duplicates }} duplicate(s) skipped, {{ result.incomplete }} incomplete/error(s).
+  </div>
+  {% if result.problems %}
+    <div class="card">
+      <h4 style="margin-top:0; color:#721c24;">Skipped Rows / Problems</h4>
+      <ul style="margin:0; padding-left:18px; font-size:13px; color:#555;">
+        {% for p in result.problems %}
+          <li>{{ p }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+{% endif %}
+
+<div style="display:flex; gap:20px; flex-wrap:wrap; align-items:flex-start;">
+  <!-- Import Form -->
+  <div class="card" style="flex:1.2; min-width:300px;">
+    <h3 style="margin-top:0;">Import Records (.csv or .xlsx)</h3>
+    <form method="POST" action="/import" enctype="multipart/form-data">
+      <label for="type">What are you importing?</label>
+      <select id="type" name="type" required>
+        <option value="households">Households</option>
+        <option value="patients">Patients</option>
+      </select>
+
+      <label for="file">Choose File (max 2 MB)</label>
+      <input type="file" id="file" name="file" accept=".csv,.xlsx" required>
+
+      <button type="submit" style="width:100%;">Upload &amp; Import</button>
+    </form>
+
+    <div style="margin-top:16px; padding:12px; background:#f4f7f6; border-radius:8px; font-size:12px; color:#444;">
+      <p style="margin:0 0 6px;"><strong>Required Column Names (First Row):</strong></p>
+      <p style="margin:0 0 4px;"><strong>Households:</strong> <code>household_no</code>, <code>head_name</code>, <code>address</code></p>
+      <p style="margin:0;"><strong>Patients:</strong> <code>full_name</code>, <code>birthdate</code>, <code>sex</code>, <code>address</code> <em>(optional: <code>contact</code>, <code>email</code>, <code>priority_group</code>, <code>allergies</code>, <code>household_no</code>)</em></p>
+    </div>
+  </div>
+
+  <!-- Export Links -->
+  <div class="card" style="flex:1; min-width:280px;">
+    <h3 style="margin-top:0;">Export Records (CSV)</h3>
+    <p style="font-size:13px; color:#666; margin-top:0;">Download a backup or spreadsheet of your current records:</p>
+    <div style="display:flex; flex-direction:column; gap:10px;">
+      <a href="/export/patients" class="btn" style="text-align:center;">Download Patients CSV</a>
+      <a href="/export/households" class="btn" style="text-align:center;">Download Households CSV</a>
+      <a href="/export/visits" class="btn" style="text-align:center;">Download Clinical Visits CSV</a>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,299 @@
+SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
+START TRANSACTION;
+SET time_zone = "+00:00";
+
+/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;
+/*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */;
+/*!40101 SET @OLD_COLLATION_CONNECTION=@@COLLATION_CONNECTION */;
+/*!40101 SET NAMES utf8mb4 */;
+
+--
+-- Database: `bayog_health`
+--
+CREATE DATABASE IF NOT EXISTS `bayog_health` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
+USE `bayog_health`;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `households`
+--
+
+CREATE TABLE `households` (
+  `id` int(11) NOT NULL,
+  `household_no` varchar(30) NOT NULL,
+  `head_name` varchar(100) NOT NULL,
+  `address` varchar(150) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+--
+-- Dumping data for table `households`
+--
+
+INSERT INTO `households` (`id`, `household_no`, `head_name`, `address`) VALUES
+(1, 'H-001', 'Dela Cruz Juan', 'Purok 1, Brgy. Bayog'),
+(2, 'H-002', 'Santos Maria', 'Purok 2, Brgy. Bayog'),
+(3, 'H-003', 'Reyes Pedro', 'Purok 3, Brgy. Bayog');
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `notices`
+--
+
+CREATE TABLE `notices` (
+  `id` int(11) NOT NULL,
+  `schedule_id` int(11) NOT NULL,
+  `household_id` int(11) DEFAULT NULL,
+  `patient_id` int(11) DEFAULT NULL,
+  `received` tinyint(1) NOT NULL DEFAULT 0,
+  `email_sent` tinyint(1) NOT NULL DEFAULT 0,
+  `emailed_at` datetime DEFAULT NULL,
+  `email_status` varchar(20) NOT NULL DEFAULT 'Not Sent',
+  `email_error` varchar(255) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+--
+-- Dumping data for table `notices`
+--
+
+INSERT INTO `notices` (`id`, `schedule_id`, `household_id`, `patient_id`, `received`, `email_sent`, `emailed_at`, `email_status`, `email_error`) VALUES
+(1, 1, 1, NULL, 1, 0, NULL, 'Not Sent', NULL),
+(2, 1, 2, NULL, 0, 0, NULL, 'Not Sent', NULL),
+(3, 1, 3, NULL, 0, 0, NULL, 'Not Sent', NULL);
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `patients`
+--
+
+CREATE TABLE `patients` (
+  `id` int(11) NOT NULL,
+  `household_id` int(11) DEFAULT NULL,
+  `full_name` varchar(100) NOT NULL,
+  `birthdate` date NOT NULL,
+  `sex` varchar(10) NOT NULL,
+  `contact` varchar(30) DEFAULT NULL,
+  `address` varchar(150) DEFAULT NULL,
+  `email` varchar(100) DEFAULT NULL,
+  `verification_status` varchar(20) NOT NULL DEFAULT 'Verified',
+  `priority_group` varchar(50) NOT NULL DEFAULT 'General',
+  `allergies` varchar(255) DEFAULT NULL,
+  `rejection_reason` varchar(255) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+--
+-- Dumping data for table `patients`
+--
+
+INSERT INTO `patients` (`id`, `household_id`, `full_name`, `birthdate`, `sex`, `contact`, `address`, `email`, `verification_status`, `priority_group`, `allergies`, `rejection_reason`) VALUES
+(1, NULL, 'Sabenorio, Fred Ryan Mabale', '2005-07-23', 'Male', '09999999999', 'Purok 6, Brgy. Bayog', NULL, 'Verified', 'General', NULL, NULL),
+(2, NULL, 'Cogay, Angel Lazaro', '2004-11-09', 'Female', '09999999998', 'Purok 3, Brgy. Bayog', NULL, 'Verified', 'General', NULL, NULL),
+(3, NULL, 'Solon, Lawrence', '2005-05-12', 'Male', '09999999997', 'Purok 8, Brgy. Bayog', NULL, 'Verified', 'General', NULL, NULL),
+(4, NULL, 'Juan Dela Cruz', '1998-02-23', 'Male', '09999999912', 'Purok 7, Brgy. Bayog', NULL, 'Verified', 'General', NULL, NULL);
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `schedules`
+--
+
+CREATE TABLE `schedules` (
+  `id` int(11) NOT NULL,
+  `service` varchar(100) NOT NULL,
+  `doctor` varchar(100) NOT NULL,
+  `sched_date` date NOT NULL,
+  `sched_time` time NOT NULL,
+  `place` varchar(150) NOT NULL,
+  `status` varchar(15) NOT NULL DEFAULT 'Active'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+--
+-- Dumping data for table `schedules`
+--
+
+INSERT INTO `schedules` (`id`, `service`, `doctor`, `sched_date`, `sched_time`, `place`, `status`) VALUES
+(1, 'Free Dental Cleaning', 'Dr. Yabo', '2027-01-22', '13:00:00', 'Barangay Bayog Health Center', 'Active');
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `schedule_attendance`
+--
+
+CREATE TABLE `schedule_attendance` (
+  `id` int(11) NOT NULL,
+  `schedule_id` int(11) NOT NULL,
+  `patient_id` int(11) NOT NULL,
+  `queue_no` int(11) DEFAULT NULL,
+  `status` varchar(20) NOT NULL DEFAULT 'Scheduled',
+  `checked_in_at` datetime DEFAULT NULL,
+  `completed_at` datetime DEFAULT NULL,
+  `completed_by` varchar(100) DEFAULT NULL,
+  `visit_id` int(11) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `staff_codes`
+--
+
+CREATE TABLE `staff_codes` (
+  `id` int(11) NOT NULL,
+  `code` varchar(30) NOT NULL,
+  `is_used` tinyint(1) NOT NULL DEFAULT 0,
+  `used_by` varchar(50) DEFAULT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `users`
+--
+
+CREATE TABLE `users` (
+  `id` int(11) NOT NULL,
+  `username` varchar(50) NOT NULL,
+  `password` varchar(255) NOT NULL,
+  `full_name` varchar(100) NOT NULL,
+  `email` varchar(100) DEFAULT NULL,
+  `phone` varchar(20) DEFAULT NULL,
+  `status` varchar(20) NOT NULL DEFAULT 'Active',
+  `role` varchar(20) NOT NULL DEFAULT 'Staff',
+  `archived_at` datetime DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+--
+-- Dumping data for table `users`
+--
+
+INSERT INTO `users` (`id`, `username`, `password`, `full_name`, `email`, `phone`, `status`, `role`, `archived_at`) VALUES
+(1, 'admin', '$2y$10$UfGmDX8BKdlUurCliyRiqembDXdTVOZiWvjqwysnTF39lE7USKAwq', 'Health Center Admin', 'admin@bayog.local', '09123456789', 'Active', 'Admin', NULL);
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `visits`
+--
+
+CREATE TABLE `visits` (
+  `id` int(11) NOT NULL,
+  `patient_id` int(11) NOT NULL,
+  `visit_date` date NOT NULL,
+  `reason` varchar(255) NOT NULL,
+  `schedule_id` int(11) DEFAULT NULL,
+  `attending_provider` varchar(100) DEFAULT NULL,
+  `bp` varchar(20) DEFAULT NULL,
+  `temperature` varchar(20) DEFAULT NULL,
+  `weight_kg` varchar(20) DEFAULT NULL,
+  `diagnosis` text DEFAULT NULL,
+  `treatment` text DEFAULT NULL,
+  `disposition` varchar(50) DEFAULT 'Treated & Discharged',
+  `follow_up_date` date DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+--
+-- Dumping data for table `visits`
+--
+
+INSERT INTO `visits` (`id`, `patient_id`, `visit_date`, `reason`, `schedule_id`, `attending_provider`, `bp`, `temperature`, `weight_kg`, `diagnosis`, `treatment`, `disposition`, `follow_up_date`) VALUES
+(1, 1, '2026-12-03', 'Having a high fever and fatigue', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Treated & Discharged', NULL),
+(2, 2, '2026-12-03', 'Leg Injury', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Treated & Discharged', NULL),
+(3, 3, '2026-12-03', 'Diabetes', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Treated & Discharged', NULL);
+
+--
+-- Indexes for dumped tables
+--
+
+ALTER TABLE `households`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `household_no` (`household_no`);
+
+ALTER TABLE `notices`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `schedule_id` (`schedule_id`,`household_id`),
+  ADD KEY `household_id` (`household_id`),
+  ADD KEY `patient_id` (`patient_id`);
+
+ALTER TABLE `patients`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `full_name` (`full_name`,`birthdate`),
+  ADD KEY `household_id` (`household_id`);
+
+ALTER TABLE `schedules`
+  ADD PRIMARY KEY (`id`);
+
+ALTER TABLE `schedule_attendance`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `uniq_schedule_patient` (`schedule_id`,`patient_id`),
+  ADD KEY `idx_sa_schedule` (`schedule_id`),
+  ADD KEY `idx_sa_patient` (`patient_id`);
+
+ALTER TABLE `staff_codes`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `code` (`code`);
+
+ALTER TABLE `users`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `username` (`username`),
+  ADD UNIQUE KEY `unique_email` (`email`),
+  ADD UNIQUE KEY `unique_phone` (`phone`);
+
+ALTER TABLE `visits`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `patient_id` (`patient_id`);
+
+--
+-- AUTO_INCREMENT for dumped tables
+--
+
+ALTER TABLE `households`
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=4;
+
+ALTER TABLE `notices`
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=5;
+
+ALTER TABLE `patients`
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=5;
+
+ALTER TABLE `schedules`
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=2;
+
+ALTER TABLE `schedule_attendance`
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=1;
+
+ALTER TABLE `staff_codes`
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=1;
+
+ALTER TABLE `users`
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=2;
+
+ALTER TABLE `visits`
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=4;
+
+--
+-- Constraints for dumped tables
+--
+
+ALTER TABLE `notices`
+  ADD CONSTRAINT `notices_ibfk_1` FOREIGN KEY (`schedule_id`) REFERENCES `schedules` (`id`) ON DELETE CASCADE,
+  ADD CONSTRAINT `notices_ibfk_2` FOREIGN KEY (`household_id`) REFERENCES `households` (`id`) ON DELETE CASCADE,
+  ADD CONSTRAINT `notices_ibfk_3` FOREIGN KEY (`patient_id`) REFERENCES `patients` (`id`) ON DELETE CASCADE;
+
+ALTER TABLE `patients`
+  ADD CONSTRAINT `patients_ibfk_1` FOREIGN KEY (`household_id`) REFERENCES `households` (`id`) ON DELETE SET NULL;
+
+ALTER TABLE `schedule_attendance`
+  ADD CONSTRAINT `sa_ibfk_schedule` FOREIGN KEY (`schedule_id`) REFERENCES `schedules` (`id`) ON DELETE CASCADE,
+  ADD CONSTRAINT `sa_ibfk_patient` FOREIGN KEY (`patient_id`) REFERENCES `patients` (`id`) ON DELETE CASCADE;
+
+ALTER TABLE `visits`
+  ADD CONSTRAINT `visits_ibfk_1` FOREIGN KEY (`patient_id`) REFERENCES `patients` (`id`) ON DELETE CASCADE;
+COMMIT;
+
+/*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;
+/*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;
+/*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;

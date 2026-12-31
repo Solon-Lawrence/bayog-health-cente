@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Official Health Service Notices - Barangay Bayog Health Center</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Segoe UI', Arial, sans-serif;
+      margin: 0; padding: 24px; background: #f4f7f6; color: #222;
+    }
+    .no-print {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
+      background: #e6f2ef; padding: 14px 18px; border-radius: 10px; margin-bottom: 22px;
+      border: 1px solid #c5dfd8;
+    }
+    .btn {
+      background: #1b7a65; color: #fff; border: 0; padding: 8px 16px; border-radius: 7px;
+      font-size: 13.5px; font-weight: 600; cursor: pointer; text-decoration: none;
+    }
+    .btn-gray { background: #6c757d; }
+
+    .slips {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px;
+    }
+    .slip {
+      background: #fff; border: 1.5px solid #123d32; border-radius: 8px;
+      padding: 18px 20px; page-break-inside: avoid; break-inside: avoid;
+      display: flex; flex-direction: column; justify-content: space-between;
+    }
+    .slip-head {
+      display: flex; align-items: center; gap: 12px;
+      border-bottom: 2px solid #1b7a65; padding-bottom: 10px; margin-bottom: 12px;
+    }
+    .slip-head img { width: 44px; height: 44px; object-fit: contain; flex-shrink: 0; }
+    .slip-head .gov { font-size: 10.5px; color: #555; text-transform: uppercase; letter-spacing: 0.4px; }
+    .slip-head h4 { margin: 2px 0 0; color: #123d32; font-size: 14.5px; text-transform: uppercase; }
+    .slip-head .sub { font-size: 11px; color: #1b7a65; font-weight: 600; margin: 2px 0 0; }
+
+    .info-table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-bottom: 10px; }
+    .info-table td { padding: 4px 2px; vertical-align: top; }
+    .info-table td.lbl { width: 34%; font-weight: 600; color: #123d32; }
+
+    .service-box {
+      background: #f4faf8; border: 1px solid #d1e6df; border-radius: 6px;
+      padding: 9px 12px; margin: 6px 0 12px; font-size: 12.5px; line-height: 1.5;
+    }
+    .service-box strong { color: #123d32; }
+
+    .slip-foot {
+      display: flex; justify-content: space-between; align-items: flex-end; gap: 14px;
+      margin-top: 14px; padding-top: 6px;
+    }
+    .note { font-size: 10.5px; color: #555; max-width: 55%; line-height: 1.35; }
+    .sig {
+      border-top: 1px solid #333; min-width: 170px;
+      font-size: 11px; padding-top: 4px; text-align: center; color: #333;
+    }
+
+    @page { margin: 12mm; }
+    @media print {
+      .no-print { display: none; }
+      body { padding: 0; background: #fff; }
+      .slips { gap: 14px; }
+      .slip { border: 1.2px solid #000; }
+    }
+  </style>
+</head>
+<body>
+  <div class="no-print">
+    <div>
+      <strong>Official Printable Health Notices</strong> ({{ rows|length }} slip{{ 's' if rows|length != 1 else '' }}) —
+      {% if schedule %}{{ schedule.service }} ({{ schedule.sched_date|longdate }}){% endif %}
+    </div>
+    <div style="display:flex; gap:8px;">
+      <button class="btn" onclick="window.print()">Print Notices</button>
+      <a href="/notices?schedule={{ sid }}" class="btn btn-gray">Back to Notices</a>
+    </div>
+  </div>
+
+  {% if schedule and rows %}
+    <div class="slips">
+      {% for r in rows %}
+        <div class="slip">
+          <div>
+            <div class="slip-head">
+              <img src="/static/images/logo.png" alt="Logo">
+              <div>
+                <div class="gov">Republic of the Philippines &bull; Municipality of Bayog</div>
+                <h4>Barangay Bayog Health Center</h4>
+                <div class="sub">Official Community Health Service Notice</div>
+              </div>
+            </div>
+
+            <table class="info-table">
+              <tr>
+                <td class="lbl">Recipient:</td>
+                <td>
+                  <strong>{{ r.recipient_name }}</strong>
+                  {% if r.household_no %} ({{ r.household_no }}){% endif %}
+                </td>
+              </tr>
+              <tr>
+                <td class="lbl">Address / Purok:</td>
+                <td>{{ r.address }}</td>
+              </tr>
+              <tr>
+                <td class="lbl">Priority Group:</td>
+                <td>{{ r.priority_group }}</td>
+              </tr>
+              {% if r.contact %}
+                <tr>
+                  <td class="lbl">Contact No.:</td>
+                  <td>{{ r.contact }}</td>
+                </tr>
+              {% endif %}
+            </table>
+
+            <div class="service-box">
+              <div><strong>Health Service:</strong> {{ schedule.service }}</div>
+              <div><strong>Doctor / Provider:</strong> {{ schedule.doctor }}</div>
+              <div><strong>Date &amp; Time:</strong> {{ schedule.sched_date|longdate }} at {{ schedule.sched_time|t12 }}</div>
+              <div><strong>Venue:</strong> {{ schedule.place }}</div>
+            </div>
+          </div>
+
+          <div class="slip-foot">
+            <div class="note">
+              Please bring this notice and any previous health/vaccination cards on the scheduled date.
+            </div>
+            <div class="sig">Signature / Received by</div>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p style="background:#fff; padding:20px; border-radius:8px;">No notices found to print.</p>
+  {% endif %}
+</body>
+</html>
