@@ -10,7 +10,7 @@
 
 <!-- Search Bar -->
 <form method="get" action="/admin/staff" style="display:flex; gap:8px; margin-bottom:20px; max-width:520px;">
-  <input type="text" name="q" value="{{ q }}" placeholder="Search by name, username, email, or mobile..." style="margin:0;">
+  <input type="text" name="q" value="{{ q }}" maxlength="100" placeholder="Search by name, username, email, or mobile..." style="margin:0;">
   <button type="submit" class="btn-blue">Search</button>
   {% if q %}
     <a class="btn btn-gray" href="/admin/staff">Clear</a>

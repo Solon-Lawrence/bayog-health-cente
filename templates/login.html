@@ -164,25 +164,25 @@
         {% set fd = form_data or {} %}
         <form method="POST" action="/register">
           <label for="full_name">Full Name</label>
-          <input type="text" id="full_name" name="full_name" value="{{ fd.get('full_name', '') }}" placeholder="e.g. Maria Santos" required autofocus>
+          <input type="text" id="full_name" name="full_name" value="{{ fd.get('full_name', '') }}" placeholder="e.g. Maria Santos" minlength="2" maxlength="100" required autofocus>
           <label for="reg_username">Username</label>
-          <input type="text" id="reg_username" name="username" value="{{ fd.get('username', '') }}" placeholder="Choose a username" required>
+          <input type="text" id="reg_username" name="username" value="{{ fd.get('username', '') }}" placeholder="Choose a username" minlength="3" maxlength="50" pattern="[A-Za-z0-9_.\-]{3,50}" title="3-50 characters: letters, numbers, underscores, dots, or hyphens" required>
           <label for="reg_email">Email Address</label>
-          <input type="email" id="reg_email" name="email" value="{{ fd.get('email', '') }}" placeholder="name@example.com" required>
+          <input type="email" id="reg_email" name="email" value="{{ fd.get('email', '') }}" placeholder="name@example.com" maxlength="100" required>
           <label for="reg_phone">Mobile Number</label>
-          <input type="tel" id="reg_phone" name="phone" value="{{ fd.get('phone', '') }}" placeholder="09XXXXXXXXX" maxlength="11" minlength="11" pattern="[0-9]{11}" title="Please enter an exact 11-digit mobile number (e.g. 09123456789)" required>
+          <input type="tel" id="reg_phone" name="phone" value="{{ fd.get('phone', '') }}" placeholder="09123456789" inputmode="numeric" maxlength="11" minlength="11" pattern="09[0-9]{9}" title="Enter an exact 11-digit Philippine mobile number starting with 09 (e.g. 09123456789)" oninput="this.value=this.value.replace(/\D/g,'').slice(0,11)" required>
 
           <label for="staff_code">Health Center Staff Code</label>
-          <input type="password" id="staff_code" name="staff_code" placeholder="Enter your authorized staff code" autocomplete="off" required>
+          <input type="password" id="staff_code" name="staff_code" placeholder="Enter your authorized staff code" maxlength="30" autocomplete="off" required>
 
           <small class="hint">Forgot the code? Ask the Health Center Admin to verify your identity.</small>
           <label for="reg_password">Password (min. 8 characters)</label>
           <div class="field">
-            <input type="password" id="reg_password" name="password" placeholder="Create a password" required>
+            <input type="password" id="reg_password" name="password" placeholder="Create a password" minlength="8" maxlength="72" required>
             <button type="button" class="toggle" data-target="reg_password">Show</button>
           </div>
           <label for="reg_confirm">Confirm Password</label>
-          <input type="password" id="reg_confirm" name="confirm" placeholder="Repeat your password" required>
+          <input type="password" id="reg_confirm" name="confirm" placeholder="Repeat your password" minlength="8" maxlength="72" required>
           <button type="submit" class="btn">Create Account</button>
         </form>
         <div class="switch-text">Already have an account? <a href="/login">Sign In</a></div>
@@ -193,7 +193,7 @@
         <form method="POST" action="/forgot-password">
           <input type="hidden" name="step" value="request">
           <label for="contact">Email or Mobile Number</label>
-          <input type="text" id="contact" name="contact" placeholder="name@example.com or 09XXXXXXXXX" required autofocus>
+          <input type="text" id="contact" name="contact" placeholder="name@example.com or 09123456789" maxlength="100" required autofocus>
           <button type="submit" class="btn">Send OTP</button>
         </form>
         <div class="switch-text"><a href="/login">Back to Login</a></div>
@@ -204,14 +204,14 @@
         <form method="POST" action="/forgot-password">
           <input type="hidden" name="step" value="verify">
           <label for="otp">6-Digit OTP Code</label>
-          <input type="text" id="otp" name="otp" placeholder="Enter 6-digit OTP" maxlength="6" required autofocus>
+          <input type="text" id="otp" name="otp" placeholder="Enter 6-digit OTP" inputmode="numeric" minlength="6" maxlength="6" pattern="[0-9]{6}" oninput="this.value=this.value.replace(/\D/g,'').slice(0,6)" required autofocus>
           <label for="fg_new">New Password (min. 8 characters)</label>
           <div class="field">
-            <input type="password" id="fg_new" name="new_password" placeholder="Enter new password" required>
+            <input type="password" id="fg_new" name="new_password" placeholder="Enter new password" minlength="8" maxlength="72" required>
             <button type="button" class="toggle" data-target="fg_new">Show</button>
           </div>
           <label for="fg_confirm">Confirm New Password</label>
-          <input type="password" id="fg_confirm" name="confirm_password" placeholder="Repeat new password" required>
+          <input type="password" id="fg_confirm" name="confirm_password" placeholder="Repeat new password" minlength="8" maxlength="72" required>
           <button type="submit" class="btn">Verify OTP &amp; Reset Password</button>
         </form>
         <div class="switch-text"><a href="/forgot-password">Resend OTP</a></div>
@@ -221,10 +221,10 @@
         <p class="sub">Staff &amp; Admin login to manage patients, schedules, and notices.</p>
         <form method="POST" action="/login">
           <label for="username">Username</label>
-          <input type="text" id="username" name="username" placeholder="Enter your username" autocomplete="username" required autofocus>
+          <input type="text" id="username" name="username" placeholder="Enter your username" maxlength="50" autocomplete="username" required autofocus>
           <label for="password">Password</label>
           <div class="field">
-            <input type="password" id="password" name="password" placeholder="Enter your password" autocomplete="current-password" required>
+            <input type="password" id="password" name="password" placeholder="Enter your password" maxlength="72" autocomplete="current-password" required>
             <button type="button" class="toggle" data-target="password">Show</button>
           </div>
           <div class="row-link">
@@ -252,6 +252,13 @@
         input.type = show ? "text" : "password";
         btn.textContent = show ? "Hide" : "Show";
       });
+    });
+    document.addEventListener("submit", function (e) {
+      var form = e.target;
+      if (!form || (form.method || "").toUpperCase() !== "POST" || e.defaultPrevented) return;
+      if (form.dataset.submitting === "1") { e.preventDefault(); return; }
+      form.dataset.submitting = "1";
+      form.querySelectorAll('button[type="submit"]').forEach(function (b) { b.disabled = true; });
     });
   </script>
 </body>

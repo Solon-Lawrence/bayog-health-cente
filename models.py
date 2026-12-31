@@ -1,6 +1,6 @@
 import re
 from datetime import date
-from typing import List, Literal, Optional
+from typing import List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -11,6 +11,8 @@ EMAIL_REGEX = re.compile(
 )
 
 RESERVED_INVALID_TLDS = {"invalid", "localhost", "local", "test", "example", "arpa"}
+
+ALLOWED_NAME_EXTRA_CHARS = set(" .,-'’")
 
 PRIORITY_GROUPS = (
     "General",
@@ -28,6 +30,12 @@ DISPOSITIONS = (
 
 VERIFICATION_STATUSES = ("Pending", "Verified", "Rejected")
 ATTENDANCE_STATUSES = ("Scheduled", "Waiting", "Done", "No-Show")
+
+
+def calc_age_years(birthdate: date, ref: Optional[date] = None) -> int:
+    today = ref or date.today()
+    years = today.year - birthdate.year - ((today.month, today.day) < (birthdate.month, birthdate.day))
+    return max(0, years)
 
 
 def is_valid_email(value: Optional[str], allow_local: bool = False) -> bool:
@@ -49,15 +57,132 @@ def is_valid_email(value: Optional[str], allow_local: bool = False) -> bool:
     return True
 
 
+def normalize_ph_mobile(value: Optional[str]) -> Optional[str]:
+    """
+    Validate and normalize a Philippine mobile number to 11-digit 09XXXXXXXXX format.
+    Accepts 09XXXXXXXXX or +639XXXXXXXXX (with optional spaces/hyphens/parentheses).
+    Rejects non-numeric junk, wrong lengths, wrong prefixes, and obvious fake/spam patterns
+    (e.g. 09000000000, 09999999999, 09090909090).
+    Returns None if empty or invalid.
+    """
+    if value is None:
+        return None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    # Reject letters or unexpected symbols before stripping formatting
+    if not re.fullmatch(r"\+?[\d\s\-()]+", raw):
+        return None
+    has_plus = raw.startswith("+")
+    digits = re.sub(r"\D", "", raw)
+    if has_plus:
+        if len(digits) == 12 and digits.startswith("639"):
+            norm = "0" + digits[2:]
+        else:
+            return None
+    else:
+        if len(digits) == 11 and digits.startswith("09"):
+            norm = digits
+        elif len(digits) == 12 and digits.startswith("639"):
+            norm = "0" + digits[2:]
+        else:
+            return None
+
+    # Reject obvious fake/spam patterns: all identical digits after '09' or <= 2 unique digits overall
+    if len(set(norm[2:])) == 1 or len(set(norm)) <= 2:
+        return None
+    return norm
+
+
 def is_valid_contact(value: Optional[str]) -> bool:
-    if not value:
+    if value is None or not str(value).strip():
         return True
-    digits = re.sub(r"\D", "", value.strip())
-    return 7 <= len(digits) <= 15
+    return normalize_ph_mobile(value) is not None
+
+
+def clean_person_name(value: Optional[str]) -> str:
+    return re.sub(r"\s*,\s*", ", ", re.sub(r"\s+", " ", (value or "").replace("\x00", "").strip()))
+
+
+def is_valid_person_name(value: Optional[str]) -> bool:
+    """
+    Validate a human name (full_name, head_name, doctor, attending_provider).
+    Must be 2-100 chars, contain at least 2 alphabetic letters, and only contain
+    letters, spaces, periods, hyphens, commas, or apostrophes.
+    """
+    s = clean_person_name(value)
+    if len(s) < 2 or len(s) > 100:
+        return False
+    letter_count = sum(1 for ch in s if ch.isalpha())
+    if letter_count < 2:
+        return False
+    return all(ch.isalpha() or ch in ALLOWED_NAME_EXTRA_CHARS for ch in s)
+
+
+def validate_clinical_priority(birthdate: date, sex: str, priority_group: str) -> Optional[str]:
+    """
+    Enforce medically consistent age & sex rules for clinical priority groups.
+    Returns an error message string if invalid, or None if valid.
+    """
+    age = calc_age_years(birthdate)
+    if priority_group == "Senior Citizen" and age < 60:
+        return "Priority group 'Senior Citizen' requires the patient to be at least 60 years old."
+    if priority_group == "Infant/Pediatric" and age > 17:
+        return "Priority group 'Infant/Pediatric' is only applicable to patients aged 17 or younger."
+    if priority_group == "Pregnant":
+        if sex != "Female":
+            return "Priority group 'Pregnant' is only applicable to Female patients."
+        if not (12 <= age <= 55):
+            return "Priority group 'Pregnant' requires a Female patient aged 12 to 55 years old."
+    return None
+
+
+def validate_bp(value: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    if value is None or not str(value).strip():
+        return None, None
+    s = str(value).strip()
+    m = re.fullmatch(r"(\d{2,3})\s*/\s*(\d{2,3})", s)
+    if not m:
+        return None, "Blood pressure must be in SYS/DIA format (e.g. 120/80)."
+    systolic, diastolic = int(m.group(1)), int(m.group(2))
+    if not (50 <= systolic <= 260):
+        return None, "Systolic blood pressure must be between 50 and 260 mmHg."
+    if not (30 <= diastolic <= 160):
+        return None, "Diastolic blood pressure must be between 30 and 160 mmHg."
+    if systolic <= diastolic:
+        return None, "Systolic blood pressure must be greater than diastolic blood pressure."
+    return f"{systolic}/{diastolic}", None
+
+
+def validate_temperature(value: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    if value is None or not str(value).strip():
+        return None, None
+    s = str(value).strip()
+    if not re.fullmatch(r"\d{1,2}(?:\.\d{1,2})?", s):
+        return None, "Temperature must be a valid decimal between 30.0 and 45.0 °C (e.g. 36.8)."
+    val = float(s)
+    if not (30.0 <= val <= 45.0):
+        return None, "Temperature must be between 30.0 and 45.0 °C."
+    if abs(val * 10 - round(val * 10)) < 1e-6:
+        return f"{val:.1f}", None
+    return f"{val:.2f}".rstrip("0"), None
+
+
+def validate_weight_kg(value: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    if value is None or not str(value).strip():
+        return None, None
+    s = str(value).strip()
+    if not re.fullmatch(r"\d{1,3}(?:\.\d{1,2})?", s):
+        return None, "Weight must be a valid number between 0.5 and 300.0 kg (e.g. 60.5)."
+    val = float(s)
+    if not (0.5 <= val <= 300.0):
+        return None, "Weight must be between 0.5 and 300.0 kg."
+    formatted = f"{val:.2f}".rstrip("0").rstrip(".")
+    return formatted, None
 
 
 def normalize_purok_address(raw: str) -> str:
-    val = (raw or "").strip()
+    val = (raw or "").replace("\x00", "").strip()
     if not val:
         return ""
     if val.isdigit():
@@ -81,16 +206,18 @@ class PublicResidentRegisterRequest(BaseModel):
         "General", "Senior Citizen", "Pregnant", "PWD", "Infant/Pediatric"
     ] = Field(default="General", description="Clinical priority group")
     allergies: Optional[str] = Field(default=None, max_length=255, description="Known allergies, if any")
-    contact: Optional[str] = Field(default=None, max_length=30, description="Mobile/contact number")
+    contact: Optional[str] = Field(default=None, max_length=20, description="PH mobile number (09XXXXXXXXX or +639XXXXXXXXX)")
     email: Optional[str] = Field(default=None, max_length=100, description="Email address")
     consent: bool = Field(..., description="RA 10173 Data Privacy Act consent (must be true)")
 
     @field_validator("full_name")
     @classmethod
     def validate_full_name(cls, v: str) -> str:
-        cleaned = re.sub(r"\s*,\s*", ", ", re.sub(r"\s+", " ", v.strip()))
-        if len(cleaned) < 2:
-            raise ValueError("Full name is required.")
+        cleaned = clean_person_name(v)
+        if not is_valid_person_name(cleaned):
+            raise ValueError(
+                "Full name must contain at least 2 letters and only valid name characters (letters, spaces, . , - ')."
+            )
         return cleaned
 
     @field_validator("birthdate")
@@ -116,19 +243,25 @@ class PublicResidentRegisterRequest(BaseModel):
     def strip_optional(cls, v: Optional[str]) -> Optional[str]:
         if v is None:
             return None
-        s = str(v).strip()
+        s = str(v).replace("\x00", "").strip()
         return s if s else None
 
     @model_validator(mode="after")
     def validate_contact_email_and_consent(self) -> "PublicResidentRegisterRequest":
         if not self.consent:
             raise ValueError("Consent under RA 10173 (Data Privacy Act) is required.")
-        if self.sex == "Male" and self.priority_group == "Pregnant":
-            raise ValueError("Priority group 'Pregnant' is only applicable to Female patients.")
+        pg_err = validate_clinical_priority(self.birthdate, self.sex, self.priority_group)
+        if pg_err:
+            raise ValueError(pg_err)
         if not self.contact and not self.email:
             raise ValueError("Please provide at least a Contact Number or an Email Address.")
-        if self.contact and not is_valid_contact(self.contact):
-            raise ValueError("Contact number must contain 7 to 15 digits (e.g. 09123456789).")
+        if self.contact:
+            norm_contact = normalize_ph_mobile(self.contact)
+            if not norm_contact:
+                raise ValueError(
+                    "Contact number must be a valid 11-digit Philippine mobile number (e.g. 09123456789 or +639123456789)."
+                )
+            self.contact = norm_contact
         if self.email and not is_valid_email(self.email):
             raise ValueError("Please enter a valid email address (e.g. name@gmail.com).")
         return self
@@ -143,16 +276,18 @@ class PatientCreateRequest(BaseModel):
         "General", "Senior Citizen", "Pregnant", "PWD", "Infant/Pediatric"
     ] = Field(default="General", description="Clinical priority group")
     allergies: Optional[str] = Field(default=None, max_length=255, description="Known allergies, if any")
-    contact: Optional[str] = Field(default=None, max_length=30, description="Mobile/contact number")
+    contact: Optional[str] = Field(default=None, max_length=20, description="PH mobile number (09XXXXXXXXX or +639XXXXXXXXX)")
     email: Optional[str] = Field(default=None, max_length=100, description="Email address")
-    household_id: Optional[int] = Field(default=None, ge=1, description="Optional linked household ID")
+    household_id: Optional[int] = Field(default=None, ge=1, le=2147483647, description="Optional linked household ID")
 
     @field_validator("full_name")
     @classmethod
     def validate_full_name(cls, v: str) -> str:
-        cleaned = re.sub(r"\s*,\s*", ", ", re.sub(r"\s+", " ", v.strip()))
-        if len(cleaned) < 2:
-            raise ValueError("Full name is required.")
+        cleaned = clean_person_name(v)
+        if not is_valid_person_name(cleaned):
+            raise ValueError(
+                "Full name must contain at least 2 letters and only valid name characters (letters, spaces, . , - ')."
+            )
         return cleaned
 
     @field_validator("birthdate")
@@ -178,15 +313,21 @@ class PatientCreateRequest(BaseModel):
     def strip_optional(cls, v: Optional[str]) -> Optional[str]:
         if v is None:
             return None
-        s = str(v).strip()
+        s = str(v).replace("\x00", "").strip()
         return s if s else None
 
     @model_validator(mode="after")
     def validate_clinical_rules(self) -> "PatientCreateRequest":
-        if self.sex == "Male" and self.priority_group == "Pregnant":
-            raise ValueError("Priority group 'Pregnant' is only applicable to Female patients.")
-        if self.contact and not is_valid_contact(self.contact):
-            raise ValueError("Contact number must contain 7 to 15 digits.")
+        pg_err = validate_clinical_priority(self.birthdate, self.sex, self.priority_group)
+        if pg_err:
+            raise ValueError(pg_err)
+        if self.contact:
+            norm_contact = normalize_ph_mobile(self.contact)
+            if not norm_contact:
+                raise ValueError(
+                    "Contact number must be a valid 11-digit Philippine mobile number (e.g. 09123456789 or +639123456789)."
+                )
+            self.contact = norm_contact
         if self.email and not is_valid_email(self.email):
             raise ValueError("Please enter a valid email address.")
         return self
@@ -203,7 +344,7 @@ class PatientVerifyRequest(BaseModel):
     def clean_reason(cls, v: Optional[str]) -> Optional[str]:
         if v is None:
             return None
-        s = str(v).strip()
+        s = str(v).replace("\x00", "").strip()
         return s if s else None
 
 
@@ -214,13 +355,23 @@ class ScheduleCreateRequest(BaseModel):
     sched_time: str = Field(..., description="Schedule time in 24-hour HH:MM format (e.g. '09:00')")
     place: str = Field(..., min_length=2, max_length=150, description="Service venue")
 
-    @field_validator("service", "doctor", "place")
+    @field_validator("service", "place")
     @classmethod
     def clean_text(cls, v: str) -> str:
-        s = v.strip()
+        s = v.replace("\x00", "").strip()
         if len(s) < 2:
             raise ValueError("Field must be at least 2 characters.")
         return s
+
+    @field_validator("doctor")
+    @classmethod
+    def validate_doctor(cls, v: str) -> str:
+        cleaned = clean_person_name(v)
+        if not is_valid_person_name(cleaned):
+            raise ValueError(
+                "Doctor / Provider name must contain at least 2 letters and only valid name characters."
+            )
+        return cleaned
 
     @field_validator("sched_date")
     @classmethod
@@ -246,9 +397,9 @@ class CompleteCheckupRequest(BaseModel):
     attending_provider: Optional[str] = Field(
         default=None, max_length=100, description="Attending doctor, midwife, or nurse"
     )
-    bp: Optional[str] = Field(default=None, max_length=20, description="Blood pressure (e.g. 120/80)")
-    temperature: Optional[str] = Field(default=None, max_length=20, description="Temperature in °C (e.g. 36.8)")
-    weight_kg: Optional[str] = Field(default=None, max_length=20, description="Weight in kg")
+    bp: Optional[str] = Field(default=None, max_length=20, description="Blood pressure in SYS/DIA format (e.g. 120/80)")
+    temperature: Optional[str] = Field(default=None, max_length=20, description="Temperature in °C (30.0–45.0)")
+    weight_kg: Optional[str] = Field(default=None, max_length=20, description="Weight in kg (0.5–300.0)")
     diagnosis: str = Field(..., min_length=1, max_length=2000, description="Clinical findings or diagnosis")
     treatment: Optional[str] = Field(
         default=None, max_length=2000, description="Treatment, medicine, or vaccine dose given"
@@ -263,13 +414,47 @@ class CompleteCheckupRequest(BaseModel):
     def clean_opt(cls, v: Optional[str]) -> Optional[str]:
         if v is None:
             return None
-        s = str(v).strip()
+        s = str(v).replace("\x00", "").strip()
         return s if s else None
+
+    @field_validator("attending_provider")
+    @classmethod
+    def validate_provider(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = clean_person_name(v)
+        if not is_valid_person_name(cleaned):
+            raise ValueError("Attending provider name must contain at least 2 letters and only valid name characters.")
+        return cleaned
+
+    @field_validator("bp")
+    @classmethod
+    def check_bp(cls, v: Optional[str]) -> Optional[str]:
+        norm, err = validate_bp(v)
+        if err:
+            raise ValueError(err)
+        return norm
+
+    @field_validator("temperature")
+    @classmethod
+    def check_temp(cls, v: Optional[str]) -> Optional[str]:
+        norm, err = validate_temperature(v)
+        if err:
+            raise ValueError(err)
+        return norm
+
+    @field_validator("weight_kg")
+    @classmethod
+    def check_weight(cls, v: Optional[str]) -> Optional[str]:
+        norm, err = validate_weight_kg(v)
+        if err:
+            raise ValueError(err)
+        return norm
 
     @field_validator("diagnosis")
     @classmethod
     def clean_diagnosis(cls, v: str) -> str:
-        s = v.strip()
+        s = v.replace("\x00", "").strip()
         if not s:
             raise ValueError("Findings / Diagnosis is required.")
         return s
@@ -286,9 +471,9 @@ class VisitCreateRequest(BaseModel):
     visit_date: date = Field(..., description="Visit date (YYYY-MM-DD, cannot be in the future)")
     reason: str = Field(..., min_length=2, max_length=255, description="Chief complaint / reason for visit")
     attending_provider: Optional[str] = Field(default=None, max_length=100)
-    bp: Optional[str] = Field(default=None, max_length=20)
-    temperature: Optional[str] = Field(default=None, max_length=20)
-    weight_kg: Optional[str] = Field(default=None, max_length=20)
+    bp: Optional[str] = Field(default=None, max_length=20, description="Blood pressure in SYS/DIA format (e.g. 120/80)")
+    temperature: Optional[str] = Field(default=None, max_length=20, description="Temperature in °C (30.0–45.0)")
+    weight_kg: Optional[str] = Field(default=None, max_length=20, description="Weight in kg (0.5–300.0)")
     diagnosis: Optional[str] = Field(default=None, max_length=2000)
     treatment: Optional[str] = Field(default=None, max_length=2000)
     disposition: Literal[
@@ -296,12 +481,54 @@ class VisitCreateRequest(BaseModel):
     ] = Field(default="Treated & Discharged")
     follow_up_date: Optional[date] = Field(default=None)
 
+    @field_validator("attending_provider", "bp", "temperature", "weight_kg", "diagnosis", "treatment", mode="before")
+    @classmethod
+    def clean_opt(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        s = str(v).replace("\x00", "").strip()
+        return s if s else None
+
+    @field_validator("attending_provider")
+    @classmethod
+    def validate_provider(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = clean_person_name(v)
+        if not is_valid_person_name(cleaned):
+            raise ValueError("Attending provider name must contain at least 2 letters and only valid name characters.")
+        return cleaned
+
+    @field_validator("bp")
+    @classmethod
+    def check_bp(cls, v: Optional[str]) -> Optional[str]:
+        norm, err = validate_bp(v)
+        if err:
+            raise ValueError(err)
+        return norm
+
+    @field_validator("temperature")
+    @classmethod
+    def check_temp(cls, v: Optional[str]) -> Optional[str]:
+        norm, err = validate_temperature(v)
+        if err:
+            raise ValueError(err)
+        return norm
+
+    @field_validator("weight_kg")
+    @classmethod
+    def check_weight(cls, v: Optional[str]) -> Optional[str]:
+        norm, err = validate_weight_kg(v)
+        if err:
+            raise ValueError(err)
+        return norm
+
     @field_validator("reason")
     @classmethod
     def clean_reason(cls, v: str) -> str:
-        s = v.strip()
+        s = v.replace("\x00", "").strip()
         if len(s) < 2:
-            raise ValueError("Reason for visit is required.")
+            raise ValueError("Reason for visit is required (at least 2 characters).")
         return s
 
     @field_validator("visit_date")
@@ -319,7 +546,13 @@ class VisitCreateRequest(BaseModel):
 
 
 class NoticeEmailRequest(BaseModel):
-    notice_ids: List[int] = Field(..., min_length=1, description="List of notice IDs to queue for email delivery")
+    notice_ids: List[int] = Field(
+        ..., min_length=1, max_length=500, description="List of notice IDs to queue for email delivery"
+    )
+    resend: bool = Field(
+        default=False,
+        description="Set to true to explicitly resend notices already marked as Sent",
+    )
 
 
 class HouseholdCreateRequest(BaseModel):
@@ -330,7 +563,7 @@ class HouseholdCreateRequest(BaseModel):
     @field_validator("household_no")
     @classmethod
     def clean_hno(cls, v: str) -> str:
-        s = v.strip().upper()
+        s = v.replace("\x00", "").strip().upper()
         if len(s) < 2:
             raise ValueError("Household number is required.")
         return s
@@ -338,9 +571,11 @@ class HouseholdCreateRequest(BaseModel):
     @field_validator("head_name")
     @classmethod
     def clean_head(cls, v: str) -> str:
-        s = re.sub(r"\s*,\s*", ", ", re.sub(r"\s+", " ", v.strip()))
-        if len(s) < 2:
-            raise ValueError("Head of household name is required.")
+        s = clean_person_name(v)
+        if not is_valid_person_name(s):
+            raise ValueError(
+                "Head of household name must contain at least 2 letters and only valid name characters."
+            )
         return s
 
     @field_validator("purok")
@@ -351,4 +586,3 @@ class HouseholdCreateRequest(BaseModel):
         if not m or not (1 <= int(m.group(1)) <= 10):
             raise ValueError("Purok must be between Purok 1 and Purok 10, Brgy. Bayog.")
         return norm
-

@@ -5,3 +5,4 @@ __pycache__/
 .secret_key
 *.db-wal
 *.db-shm
+*.db-journal

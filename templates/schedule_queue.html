@@ -48,7 +48,7 @@
     <h3 style="margin-top:0; font-size:16px;">2. Add Single Walk-In Verified Patient</h3>
     <p style="margin:0 0 10px; font-size:12.5px; color:#666;">Type to filter Verified patients not yet queued for this service.</p>
     <form method="POST" action="/schedules/{{ schedule.id }}/queue/add-patient" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-      <input type="text" id="walkinSearch" placeholder="Filter patient name..." style="margin:0; width:170px;" oninput="filterWalkinOptions()">
+      <input type="text" id="walkinSearch" maxlength="100" placeholder="Filter patient name..." style="margin:0; width:170px;" oninput="filterWalkinOptions()">
       <select name="patient_id" id="walkinSelect" style="margin:0; flex:1; min-width:210px;" required>
         <option value="">-- Select Verified Patient ({{ available_patients|length }} available) --</option>
         {% for p in available_patients %}
@@ -171,28 +171,28 @@
 
     <form id="completeForm" method="POST" action="">
       <label for="m_provider">Attending Provider</label>
-      <input type="text" id="m_provider" name="attending_provider" value="{{ schedule.doctor }}" required>
+      <input type="text" id="m_provider" name="attending_provider" value="{{ schedule.doctor }}" minlength="2" maxlength="100" required>
 
       <div class="grid-3">
         <div>
           <label for="m_bp">Blood Pressure (BP)</label>
-          <input type="text" id="m_bp" name="bp" placeholder="e.g. 120/80">
+          <input type="text" id="m_bp" name="bp" maxlength="7" pattern="[0-9]{2,3}/[0-9]{2,3}" title="Blood pressure in SYS/DIA format, e.g. 120/80 (Systolic 50-260, Diastolic 30-160)" placeholder="e.g. 120/80">
         </div>
         <div>
           <label for="m_temp">Temperature (°C)</label>
-          <input type="text" id="m_temp" name="temperature" placeholder="e.g. 36.8">
+          <input type="number" id="m_temp" name="temperature" step="0.1" min="30.0" max="45.0" placeholder="e.g. 36.8">
         </div>
         <div>
           <label for="m_weight">Weight (kg)</label>
-          <input type="text" id="m_weight" name="weight_kg" placeholder="e.g. 62.5">
+          <input type="number" id="m_weight" name="weight_kg" step="0.1" min="0.5" max="300.0" placeholder="e.g. 62.5">
         </div>
       </div>
 
       <label for="m_diagnosis">Findings / Diagnosis <span style="color:#d9534f;">*</span></label>
-      <textarea id="m_diagnosis" name="diagnosis" rows="2" placeholder="Enter clinical findings, screening result, or diagnosis" required></textarea>
+      <textarea id="m_diagnosis" name="diagnosis" rows="2" maxlength="2000" placeholder="Enter clinical findings, screening result, or diagnosis" required></textarea>
 
       <label for="m_treatment">Treatment / Medicine / Vaccine Dose Given</label>
-      <textarea id="m_treatment" name="treatment" rows="2" placeholder="e.g. Oral prophylaxis completed, Amoxicillin 500mg, Flu Vaccine Dose 1"></textarea>
+      <textarea id="m_treatment" name="treatment" rows="2" maxlength="2000" placeholder="e.g. Oral prophylaxis completed, Amoxicillin 500mg, Flu Vaccine Dose 1"></textarea>
 
       <div class="grid-2">
         <div>
@@ -226,7 +226,10 @@
     for (var i = 1; i < sel.options.length; i++) {
       var opt = sel.options[i];
       var txt = opt.getAttribute("data-name") || opt.textContent.toLowerCase();
-      opt.style.display = (!q || txt.indexOf(q) !== -1) ? "" : "none";
+      var match = (!q || txt.indexOf(q) !== -1);
+      opt.hidden = !match;
+      opt.disabled = !match;
+      opt.style.display = match ? "" : "none";
     }
   }
 

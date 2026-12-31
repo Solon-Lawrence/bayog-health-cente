@@ -13,6 +13,7 @@
 
 <div style="display:flex; gap:20px; flex-wrap:wrap; align-items:flex-start;">
   <!-- Add / Edit Schedule Form -->
+  {% set fd = form_data or {} %}
   <div class="card" style="flex:1; min-width:300px; max-width:400px;">
     <h3 style="margin-top:0;">{{ 'Edit Schedule' if edit else 'Add New Schedule' }}</h3>
     <form method="POST" action="/schedules">
@@ -22,19 +23,19 @@
       {% endif %}
 
       <label for="service">Service</label>
-      <input type="text" id="service" name="service" value="{{ edit.service if edit else '' }}" placeholder="e.g. Vaccination, Prenatal, Dental Cleaning" required>
+      <input type="text" id="service" name="service" value="{{ fd.get('service', edit.service if edit else '') }}" minlength="2" maxlength="100" placeholder="e.g. Vaccination, Prenatal, Dental Cleaning" required>
 
       <label for="doctor">Doctor / Midwife / Nurse</label>
-      <input type="text" id="doctor" name="doctor" value="{{ edit.doctor if edit else '' }}" placeholder="e.g. Dr. Maria Santos" required>
+      <input type="text" id="doctor" name="doctor" value="{{ fd.get('doctor', edit.doctor if edit else '') }}" minlength="2" maxlength="100" placeholder="e.g. Dr. Maria Santos" required>
 
       <label for="sched_date">Date</label>
-      <input type="date" id="sched_date" name="sched_date" value="{{ edit.sched_date if edit else '' }}" min="{{ today_iso }}" required>
+      <input type="date" id="sched_date" name="sched_date" value="{{ fd.get('sched_date', edit.sched_date if edit else '') }}" min="{{ today_iso }}" required>
 
       <label for="sched_time">Time</label>
-      <input type="time" id="sched_time" name="sched_time" value="{{ edit.sched_time|hhmm if edit else '' }}" required>
+      <input type="time" id="sched_time" name="sched_time" value="{{ fd.get('sched_time', edit.sched_time|hhmm if edit else '') }}" required>
 
       <label for="place">Place</label>
-      <input type="text" id="place" name="place" value="{{ edit.place if edit else '' }}" placeholder="e.g. Barangay Bayog Health Center" required>
+      <input type="text" id="place" name="place" value="{{ fd.get('place', edit.place if edit else '') }}" minlength="2" maxlength="150" placeholder="e.g. Barangay Bayog Health Center" required>
 
       <div style="display:flex; gap:8px;">
         <button type="submit" style="flex:1;">{{ 'Update Schedule' if edit else 'Save Schedule' }}</button>

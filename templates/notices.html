@@ -77,7 +77,7 @@
           <button type="submit">Prepare Notices (Verified &amp; Households)</button>
         </form>
       {% endif %}
-      <a href="/notices?schedule={{ sid }}{% if purok_filter %}&purok={{ purok_filter }}{% endif %}{% if priority_filter %}&priority_group={{ priority_filter }}{% endif %}" class="btn btn-outline">↻ Refresh Status</a>
+      <a href="/notices?schedule={{ sid }}{% if purok_filter %}&purok={{ purok_filter|urlencode }}{% endif %}{% if priority_filter %}&priority_group={{ priority_filter|urlencode }}{% endif %}" class="btn btn-outline">↻ Refresh Status</a>
     </div>
   </div>
 
@@ -93,14 +93,16 @@
       </div>
 
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button type="button" class="btn-sm" onclick="submitEmailSelected()">Email Selected</button>
+        {% if schedule.status == 'Active' %}
+          <button type="button" id="emailSelectedBtn" class="btn-sm" onclick="submitEmailSelected()">Email Selected</button>
 
-        <form method="POST" action="/notices/email-unsent" style="margin:0; display:inline;">
-          <input type="hidden" name="schedule_id" value="{{ sid }}">
-          <input type="hidden" name="purok" value="{{ purok_filter }}">
-          <input type="hidden" name="priority_group" value="{{ priority_filter }}">
-          <button type="submit" class="btn-sm btn-blue">Email All Unsent (Filtered)</button>
-        </form>
+          <form method="POST" action="/notices/email-unsent" style="margin:0; display:inline;">
+            <input type="hidden" name="schedule_id" value="{{ sid }}">
+            <input type="hidden" name="purok" value="{{ purok_filter }}">
+            <input type="hidden" name="priority_group" value="{{ priority_filter }}">
+            <button type="submit" class="btn-sm btn-blue">Email All Unsent (Filtered)</button>
+          </form>
+        {% endif %}
 
         <button type="button" class="btn-sm btn-gray" onclick="printSelected()">Print Selected (Paper Fallback)</button>
       </div>
@@ -227,11 +229,19 @@
   }
 
   function submitEmailSelected() {
+    var form = document.getElementById("emailSelectedForm");
+    if (form.dataset.submitting === "1") return;
     var ids = getCheckedIds();
     if (ids.length === 0) {
       alert("Please check at least one recipient row first (or use 'Email All Unsent').");
       return;
     }
+    var btn = document.getElementById("emailSelectedBtn");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Queueing…";
+    }
+    form.dataset.submitting = "1";
     var container = document.getElementById("emailSelectedInputs");
     container.innerHTML = "";
     ids.forEach(function (id) {
@@ -241,7 +251,7 @@
       inp.value = id;
       container.appendChild(inp);
     });
-    document.getElementById("emailSelectedForm").submit();
+    form.submit();
   }
 
   function printSelected() {

@@ -23,10 +23,10 @@
     <h3 style="margin-top:0;">Add New Household</h3>
     <form method="POST" action="/households">
       <label for="household_no">Household Number</label>
-      <input type="text" id="household_no" name="household_no" value="{{ fd.get('household_no', '') }}" placeholder="e.g. H-004" required>
+      <input type="text" id="household_no" name="household_no" value="{{ fd.get('household_no', '') }}" minlength="2" maxlength="30" placeholder="e.g. H-004" required>
 
       <label for="head_name">Head of Household</label>
-      <input type="text" id="head_name" name="head_name" value="{{ fd.get('head_name', '') }}" placeholder="e.g. Dela Cruz, Juan" required>
+      <input type="text" id="head_name" name="head_name" value="{{ fd.get('head_name', '') }}" minlength="2" maxlength="100" placeholder="e.g. Dela Cruz, Juan" required>
 
       <label for="purok">Purok (Brgy. Bayog)</label>
       <select id="purok" name="purok" required>
@@ -45,7 +45,7 @@
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
       <h3 style="margin:0;">Registered Households ({{ rows|length }})</h3>
       <form method="GET" action="/households" style="display:flex; gap:8px; margin:0; align-items:center;">
-        <input type="text" name="search" value="{{ search }}" placeholder="Search household no., head, purok..." style="margin:0; width:230px;">
+        <input type="text" name="search" value="{{ search }}" maxlength="100" placeholder="Search household no., head, purok..." style="margin:0; width:230px;">
         <button type="submit" class="btn-sm">Search</button>
         {% if search %}
           <a href="/households" class="btn btn-sm btn-gray">Clear</a>

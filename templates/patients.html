@@ -19,10 +19,10 @@
     <h3 style="margin-top:0;">Add New Patient (Walk-In / Verified)</h3>
     <form method="POST" action="/patients">
       <label for="full_name">Full Name (Last, First M.I.)</label>
-      <input type="text" id="full_name" name="full_name" value="{{ fd.get('full_name', '') }}" placeholder="e.g. Dela Cruz, Juan P." required>
+      <input type="text" id="full_name" name="full_name" value="{{ fd.get('full_name', '') }}" placeholder="e.g. Dela Cruz, Juan P." minlength="2" maxlength="100" required>
 
       <label for="birthdate">Birthdate</label>
-      <input type="date" id="birthdate" name="birthdate" value="{{ fd.get('birthdate', '') }}" max="{{ today_iso }}" required>
+      <input type="date" id="birthdate" name="birthdate" value="{{ fd.get('birthdate', '') }}" min="1900-01-01" max="{{ today_iso }}" required>
 
       <div class="grid-2">
         <div>
@@ -52,16 +52,16 @@
       </select>
 
       <label for="allergies">Known Allergies (Optional)</label>
-      <input type="text" id="allergies" name="allergies" value="{{ fd.get('allergies', '') }}" placeholder="e.g. Penicillin, Seafood (leave blank if none)">
+      <input type="text" id="allergies" name="allergies" value="{{ fd.get('allergies', '') }}" placeholder="e.g. Penicillin, Seafood (leave blank if none)" maxlength="255">
 
       <div class="grid-2">
         <div>
           <label for="contact">Contact Number</label>
-          <input type="text" id="contact" name="contact" value="{{ fd.get('contact', '') }}" placeholder="09XXXXXXXXX">
+          <input type="tel" id="contact" name="contact" value="{{ fd.get('contact', '') }}" inputmode="numeric" maxlength="11" pattern="09[0-9]{9}" placeholder="09123456789" title="Enter an exact 11-digit Philippine mobile number starting with 09 (e.g. 09123456789)" oninput="this.value=this.value.replace(/\D/g,'').slice(0,11)">
         </div>
         <div>
           <label for="email">Email (Optional)</label>
-          <input type="email" id="email" name="email" value="{{ fd.get('email', '') }}" placeholder="name@gmail.com">
+          <input type="email" id="email" name="email" value="{{ fd.get('email', '') }}" placeholder="name@gmail.com" maxlength="100">
         </div>
       </div>
 
@@ -81,16 +81,16 @@
   <div class="card" style="flex:2.2; min-width:360px;">
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
       <div class="tab-bar" style="margin:0;">
-        <a href="/patients?status=Verified{% if search %}&search={{ search }}{% endif %}"
+        <a href="/patients?status=Verified{% if search %}&search={{ search|urlencode }}{% endif %}"
            class="tab-pill {{ 'active' if status_filter == 'Verified' }}">
           Verified <span class="cnt">{{ counts.Verified }}</span>
         </a>
-        <a href="/patients?status=Pending{% if search %}&search={{ search }}{% endif %}"
+        <a href="/patients?status=Pending{% if search %}&search={{ search|urlencode }}{% endif %}"
            class="tab-pill {{ 'active' if status_filter == 'Pending' }}"
            style="{% if status_filter != 'Pending' and counts.Pending > 0 %}background:#fff3cd; border-color:#f0ad4e; color:#856404;{% endif %}">
           Pending <span class="cnt">{{ counts.Pending }}</span>
         </a>
-        <a href="/patients?status=Rejected{% if search %}&search={{ search }}{% endif %}"
+        <a href="/patients?status=Rejected{% if search %}&search={{ search|urlencode }}{% endif %}"
            class="tab-pill {{ 'active' if status_filter == 'Rejected' }}">
           Rejected <span class="cnt">{{ counts.Rejected }}</span>
         </a>
@@ -98,7 +98,7 @@
 
       <form method="GET" action="/patients" style="display:flex; gap:8px; margin:0; align-items:center;">
         <input type="hidden" name="status" value="{{ status_filter }}">
-        <input type="text" name="search" value="{{ search }}" placeholder="Search name, purok, email..." style="margin:0; width:210px;">
+        <input type="text" name="search" value="{{ search }}" maxlength="100" placeholder="Search name, purok, email..." style="margin:0; width:210px;">
         <button type="submit" class="btn-sm">Search</button>
         {% if search %}
           <a href="/patients?status={{ status_filter }}" class="btn btn-sm btn-gray">Clear</a>
@@ -194,7 +194,7 @@
     <form id="rejectForm" method="POST" action="">
       <input type="hidden" name="next_status" value="Pending">
       <label for="rejection_reason">Rejection Reason (Optional)</label>
-      <textarea id="rejection_reason" name="rejection_reason" rows="3" placeholder="e.g. Not a resident of Brgy. Bayog, duplicate record, incomplete contact info"></textarea>
+      <textarea id="rejection_reason" name="rejection_reason" rows="3" maxlength="255" placeholder="e.g. Not a resident of Brgy. Bayog, duplicate record, incomplete contact info"></textarea>
       <div style="display:flex; gap:10px; justify-content:flex-end;">
         <button type="button" class="btn-gray" onclick="closeRejectModal()">Cancel</button>
         <button type="submit" class="btn-red">Confirm Reject</button>

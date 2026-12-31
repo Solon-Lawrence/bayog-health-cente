@@ -118,12 +118,12 @@
       {% set fd = form_data or {} %}
       <form method="POST" action="/resident-register">
         <label for="full_name">Full Name (Last Name, First Name M.I.) <span class="req">*</span></label>
-        <input type="text" id="full_name" name="full_name" value="{{ fd.get('full_name', '') }}" placeholder="e.g. Dela Cruz, Juan P." required>
+        <input type="text" id="full_name" name="full_name" value="{{ fd.get('full_name', '') }}" placeholder="e.g. Dela Cruz, Juan P." minlength="2" maxlength="100" required>
 
         <div class="grid-2">
           <div>
             <label for="birthdate">Birthdate <span class="req">*</span></label>
-            <input type="date" id="birthdate" name="birthdate" value="{{ fd.get('birthdate', '') }}" max="{{ today_iso }}" required>
+            <input type="date" id="birthdate" name="birthdate" value="{{ fd.get('birthdate', '') }}" min="1900-01-01" max="{{ today_iso }}" required>
           </div>
           <div>
             <label for="sex">Sex <span class="req">*</span></label>
@@ -156,16 +156,16 @@
         </div>
 
         <label for="allergies">Known Allergies (Optional)</label>
-        <input type="text" id="allergies" name="allergies" value="{{ fd.get('allergies', '') }}" placeholder="e.g. Penicillin, Seafood, Pollen (leave blank if none)">
+        <input type="text" id="allergies" name="allergies" value="{{ fd.get('allergies', '') }}" placeholder="e.g. Penicillin, Seafood, Pollen (leave blank if none)" maxlength="255">
 
         <div class="grid-2">
           <div>
             <label for="contact">Contact Number</label>
-            <input type="tel" id="contact" name="contact" value="{{ fd.get('contact', '') }}" placeholder="e.g. 09123456789">
+            <input type="tel" id="contact" name="contact" value="{{ fd.get('contact', '') }}" inputmode="numeric" maxlength="11" pattern="09[0-9]{9}" placeholder="09123456789" title="Enter an exact 11-digit Philippine mobile number starting with 09 (e.g. 09123456789)" oninput="this.value=this.value.replace(/\D/g,'').slice(0,11)">
           </div>
           <div>
             <label for="email">Email Address</label>
-            <input type="email" id="email" name="email" value="{{ fd.get('email', '') }}" placeholder="e.g. resident@gmail.com">
+            <input type="email" id="email" name="email" value="{{ fd.get('email', '') }}" placeholder="e.g. resident@gmail.com" maxlength="100">
           </div>
         </div>
         <p style="margin:-8px 0 12px; font-size:11.5px; color:#556b65;">
@@ -209,5 +209,14 @@
       </div>
     </aside>
   </main>
+  <script>
+    document.addEventListener("submit", function (e) {
+      var form = e.target;
+      if (!form || (form.method || "").toUpperCase() !== "POST" || e.defaultPrevented) return;
+      if (form.dataset.submitting === "1") { e.preventDefault(); return; }
+      form.dataset.submitting = "1";
+      form.querySelectorAll('button[type="submit"]').forEach(function (b) { b.disabled = true; });
+    });
+  </script>
 </body>
 </html>
