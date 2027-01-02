@@ -210,7 +210,8 @@
           </div>
         {% else %}
         {% set vf = visit_form or {} %}
-        <form method="POST" action="/patients/{{ patient.id }}">
+        <div id="walkinFormError" class="error" role="alert" style="display:none; padding:9px 12px; margin-bottom:12px;"></div>
+        <form id="walkinVisitForm" method="POST" action="/patients/{{ patient.id }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <div class="grid-2">
             <div>
@@ -250,10 +251,11 @@
 
           <div class="grid-2">
             <div>
-              <label for="disposition">Disposition</label>
-              <select id="disposition" name="disposition">
+              <label for="disposition">Disposition <span style="color:#d9534f;">*</span></label>
+              <select id="disposition" name="disposition" onchange="updateWalkinUrgentNotice()" required>
+                <option value="">-- Select Disposition (Required) --</option>
                 {% for d in dispositions %}
-                  <option value="{{ d }}" {{ 'selected' if vf.get('disposition', 'Treated & Discharged') == d }}>{{ d }}</option>
+                  <option value="{{ d }}" {{ 'selected' if vf.get('disposition', '') == d }}>{{ d }}</option>
                 {% endfor %}
               </select>
             </div>
@@ -261,6 +263,14 @@
               <label for="follow_up_date">Follow-Up Date</label>
               <input type="date" id="follow_up_date" name="follow_up_date" value="{{ vf.get('follow_up_date', '') }}" min="{{ vf.get('visit_date', today) }}">
             </div>
+          </div>
+
+          <div id="walkinUrgentConfirmBox" class="vital-banner-urgent" role="alert" style="display:none;">
+            <strong>🚨 Urgent Vital Sign Safeguard:</strong> You selected <em>Treated &amp; Discharged</em> while an <strong>Urgent Clinical Review</strong> vital alert is present. Consider <em>For Follow-Up</em> or <em>Referred to Hospital/RHU</em>.
+            <label style="display:flex; align-items:center; gap:8px; margin:8px 0 0; cursor:pointer; font-weight:600; color:#741212;">
+              <input type="checkbox" id="walkin_confirm_urgent" name="confirm_urgent_discharge" value="1" {{ 'checked' if vf.get('confirm_urgent_discharge') }}>
+              <span>I confirm this patient has been clinically evaluated and is safe for discharge despite the urgent vital alert.</span>
+            </label>
           </div>
 
           <label for="referral_details">Referral Destination / Reason (Optional)</label>
@@ -388,11 +398,11 @@
         <div class="grid-3">
           <div>
             <label for="av_bp">BP (SYS/DIA)</label>
-            <input type="text" id="av_bp" name="bp" maxlength="7" placeholder="120/80" oninput="renderTwoTierVitalAlert('av_bp', 'av_temp', 'amendVitalAlert')">
+            <input type="text" id="av_bp" name="bp" maxlength="7" placeholder="120/80" oninput="updateAmendVitalFlags()">
           </div>
           <div>
             <label for="av_temp">Temp (°C)</label>
-            <input type="number" id="av_temp" name="temperature" step="0.1" min="30.0" max="45.0" placeholder="36.8" oninput="renderTwoTierVitalAlert('av_bp', 'av_temp', 'amendVitalAlert')">
+            <input type="number" id="av_temp" name="temperature" step="0.1" min="30.0" max="45.0" placeholder="36.8" oninput="updateAmendVitalFlags()">
           </div>
           <div>
             <label for="av_weight">Weight (kg)</label>
@@ -409,8 +419,9 @@
 
         <div class="grid-2">
           <div>
-            <label for="av_disposition">Disposition</label>
-            <select id="av_disposition" name="disposition" required>
+            <label for="av_disposition">Disposition <span style="color:#d9534f;">*</span></label>
+            <select id="av_disposition" name="disposition" onchange="updateAmendUrgentNotice()" required>
+              <option value="">-- Select Disposition (Required) --</option>
               {% for d in dispositions %}
                 <option value="{{ d }}">{{ d }}</option>
               {% endfor %}
@@ -422,8 +433,20 @@
           </div>
         </div>
 
+        <div id="amendUrgentConfirmBox" class="vital-banner-urgent" role="alert" style="display:none;">
+          <strong>🚨 Urgent Vital Sign Safeguard:</strong> You selected <em>Treated &amp; Discharged</em> while an <strong>Urgent Clinical Review</strong> vital alert is present.
+          <label style="display:flex; align-items:center; gap:8px; margin:8px 0 0; cursor:pointer; font-weight:600; color:#741212;">
+            <input type="checkbox" id="av_confirm_urgent" name="confirm_urgent_discharge" value="1">
+            <span>I confirm urgent discharge has been clinically evaluated and approved.</span>
+          </label>
+        </div>
+
         <label for="av_referral">Referral Destination / Reason (Optional)</label>
         <input type="text" id="av_referral" name="referral_details" maxlength="255">
+
+        <label for="av_amendment_reason">Reason for Amendment <span style="color:#d9534f;">*</span></label>
+        <input type="text" id="av_amendment_reason" name="amendment_reason" minlength="3" maxlength="255" placeholder="e.g. Corrected BP transcription typo from 200/130 to 120/80" required>
+        <span class="field-hint">Required for clinical audit trail (before/after changes and reason are recorded).</span>
 
         <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:6px;">
           <button type="button" class="btn-gray" onclick="closeAmendVisitModal()">Cancel</button>
@@ -436,11 +459,15 @@
 {% endif %}
 
 <script>
+  var reopenAmendModalData = {{ (reopen_amend_modal if reopen_amend_modal is defined else none)|tojson }};
+  var walkinHasUrgent = false;
+  var amendHasUrgent = false;
+
   function renderTwoTierVitalAlert(bpId, tempId, boxId) {
     var box = document.getElementById(boxId);
     var bpEl = document.getElementById(bpId);
     var tempEl = document.getElementById(tempId);
-    if (!box || !bpEl || !tempEl) return;
+    if (!box || !bpEl || !tempEl) return false;
     var bpVal = (bpEl.value || "").trim();
     var tempVal = (tempEl.value || "").trim();
     var notes = [];
@@ -485,10 +512,31 @@
       box.style.display = "none";
       box.textContent = "";
     }
+    return hasUrgent;
+  }
+
+  function updateWalkinUrgentNotice() {
+    var box = document.getElementById("walkinUrgentConfirmBox");
+    var dispEl = document.getElementById("disposition");
+    if (!box || !dispEl) return;
+    box.style.display = (walkinHasUrgent && dispEl.value === "Treated & Discharged") ? "block" : "none";
   }
 
   function updateWalkinVitalFlags() {
-    renderTwoTierVitalAlert("bp", "temperature", "walkinVitalAlert");
+    walkinHasUrgent = renderTwoTierVitalAlert("bp", "temperature", "walkinVitalAlert");
+    updateWalkinUrgentNotice();
+  }
+
+  function updateAmendUrgentNotice() {
+    var box = document.getElementById("amendUrgentConfirmBox");
+    var dispEl = document.getElementById("av_disposition");
+    if (!box || !dispEl) return;
+    box.style.display = (amendHasUrgent && dispEl.value === "Treated & Discharged") ? "block" : "none";
+  }
+
+  function updateAmendVitalFlags() {
+    amendHasUrgent = renderTwoTierVitalAlert("av_bp", "av_temp", "amendVitalAlert");
+    updateAmendUrgentNotice();
   }
 
   function openAmendVisitModal(btn) {
@@ -507,10 +555,12 @@
     document.getElementById("av_weight").value = btn.getAttribute("data-weight") || "";
     document.getElementById("av_diagnosis").value = btn.getAttribute("data-diagnosis") || "";
     document.getElementById("av_treatment").value = btn.getAttribute("data-treatment") || "";
-    document.getElementById("av_disposition").value = btn.getAttribute("data-disposition") || "Treated & Discharged";
+    document.getElementById("av_disposition").value = btn.getAttribute("data-disposition") || "";
+    document.getElementById("av_confirm_urgent").checked = false;
     document.getElementById("av_referral").value = btn.getAttribute("data-referral") || "";
     document.getElementById("av_followup").value = btn.getAttribute("data-followup") || "";
-    renderTwoTierVitalAlert("av_bp", "av_temp", "amendVitalAlert");
+    document.getElementById("av_amendment_reason").value = "";
+    updateAmendVitalFlags();
     document.getElementById("amendVisitModal").classList.add("open");
   }
 
@@ -520,39 +570,100 @@
   }
 
   (function () {
-    var af = document.getElementById("amendVisitForm");
-    if (!af) return;
-    af.addEventListener("submit", function (e) {
-      var errBox = document.getElementById("amendVisitError");
-      var bpVal = (document.getElementById("av_bp").value || "").trim();
-      var tempVal = (document.getElementById("av_temp").value || "").trim();
-      var wtVal = (document.getElementById("av_weight").value || "").trim();
-      var err = "";
-      if (bpVal) {
-        var m = bpVal.match(/^(\d{2,3})\s*\/\s*(\d{2,3})$/);
-        if (!m) err = "Blood pressure must be in SYS/DIA format (e.g. 120/80).";
-        else {
-          var s = parseInt(m[1], 10), d = parseInt(m[2], 10);
-          if (s < 50 || s > 260) err = "Systolic BP must be between 50 and 260 mmHg.";
-          else if (d < 30 || d > 160) err = "Diastolic BP must be between 30 and 160 mmHg.";
-          else if (s <= d) err = "Systolic BP must be greater than diastolic BP.";
+    updateWalkinVitalFlags();
+
+    var wf = document.getElementById("walkinVisitForm");
+    if (wf) {
+      wf.addEventListener("submit", function (e) {
+        var errBox = document.getElementById("walkinFormError");
+        var disp = (document.getElementById("disposition").value || "").trim();
+        var cb = document.getElementById("walkin_confirm_urgent");
+        var err = "";
+        if (!disp) {
+          err = "Please explicitly select a patient Disposition before saving.";
+        } else if (walkinHasUrgent && disp === "Treated & Discharged" && !(cb && cb.checked)) {
+          err = "Urgent Clinical Review Alert: check the urgent discharge confirmation box or choose 'For Follow-Up' / 'Referred to Hospital/RHU'.";
         }
+        if (err) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          errBox.textContent = err;
+          errBox.style.display = "block";
+        }
+      });
+    }
+
+    var af = document.getElementById("amendVisitForm");
+    if (af) {
+      af.addEventListener("submit", function (e) {
+        var errBox = document.getElementById("amendVisitError");
+        var bpVal = (document.getElementById("av_bp").value || "").trim();
+        var tempVal = (document.getElementById("av_temp").value || "").trim();
+        var wtVal = (document.getElementById("av_weight").value || "").trim();
+        var disp = (document.getElementById("av_disposition").value || "").trim();
+        var reasonAmend = (document.getElementById("av_amendment_reason").value || "").trim();
+        var cb = document.getElementById("av_confirm_urgent");
+        var err = "";
+        if (bpVal) {
+          var m = bpVal.match(/^(\d{2,3})\s*\/\s*(\d{2,3})$/);
+          if (!m) err = "Blood pressure must be in SYS/DIA format (e.g. 120/80).";
+          else {
+            var s = parseInt(m[1], 10), d = parseInt(m[2], 10);
+            if (s < 50 || s > 260) err = "Systolic BP must be between 50 and 260 mmHg.";
+            else if (d < 30 || d > 160) err = "Diastolic BP must be between 30 and 160 mmHg.";
+            else if (s <= d) err = "Systolic BP must be greater than diastolic BP.";
+          }
+        }
+        if (!err && tempVal) {
+          var t = parseFloat(tempVal);
+          if (isNaN(t) || t < 30.0 || t > 45.0) err = "Temperature must be between 30.0 and 45.0 °C.";
+        }
+        if (!err && wtVal) {
+          var w = parseFloat(wtVal);
+          if (isNaN(w) || w < 0.5 || w > 300.0) err = "Weight must be between 0.5 and 300.0 kg.";
+        }
+        if (!err && !disp) err = "Please explicitly select a patient Disposition.";
+        if (!err && amendHasUrgent && disp === "Treated & Discharged" && !(cb && cb.checked)) {
+          err = "Urgent Clinical Review Alert: check the urgent discharge confirmation box or choose 'For Follow-Up' / 'Referred to Hospital/RHU'.";
+        }
+        if (!err && reasonAmend.length < 3) {
+          err = "Amendment reason is required (at least 3 characters).";
+        }
+        if (err) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          errBox.textContent = err;
+          errBox.style.display = "block";
+        }
+      });
+    }
+
+    if (reopenAmendModalData && reopenAmendModalData.vid) {
+      var form = document.getElementById("amendVisitForm");
+      if (form) {
+        form.action = "/patients/{{ patient.id if patient else 0 }}/visits/" + reopenAmendModalData.vid + "/edit";
+        document.getElementById("av_date").value = reopenAmendModalData.visit_date || "";
+        document.getElementById("av_provider").value = reopenAmendModalData.attending_provider || "";
+        document.getElementById("av_reason").value = reopenAmendModalData.reason || "";
+        document.getElementById("av_bp").value = reopenAmendModalData.bp || "";
+        document.getElementById("av_temp").value = reopenAmendModalData.temperature || "";
+        document.getElementById("av_weight").value = reopenAmendModalData.weight_kg || "";
+        document.getElementById("av_diagnosis").value = reopenAmendModalData.diagnosis || "";
+        document.getElementById("av_treatment").value = reopenAmendModalData.treatment || "";
+        document.getElementById("av_disposition").value = reopenAmendModalData.disposition || "";
+        document.getElementById("av_confirm_urgent").checked = !!reopenAmendModalData.confirm_urgent_discharge;
+        document.getElementById("av_referral").value = reopenAmendModalData.referral_details || "";
+        document.getElementById("av_followup").value = reopenAmendModalData.follow_up_date || "";
+        document.getElementById("av_amendment_reason").value = reopenAmendModalData.amendment_reason || "";
+        if (reopenAmendModalData.error) {
+          var eb = document.getElementById("amendVisitError");
+          eb.textContent = reopenAmendModalData.error;
+          eb.style.display = "block";
+        }
+        updateAmendVitalFlags();
+        document.getElementById("amendVisitModal").classList.add("open");
       }
-      if (!err && tempVal) {
-        var t = parseFloat(tempVal);
-        if (isNaN(t) || t < 30.0 || t > 45.0) err = "Temperature must be between 30.0 and 45.0 °C.";
-      }
-      if (!err && wtVal) {
-        var w = parseFloat(wtVal);
-        if (isNaN(w) || w < 0.5 || w > 300.0) err = "Weight must be between 0.5 and 300.0 kg.";
-      }
-      if (err) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        errBox.textContent = err;
-        errBox.style.display = "block";
-      }
-    });
+    }
   })();
 </script>
 {% endblock %}

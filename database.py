@@ -16,7 +16,20 @@ except ImportError:  # pragma: no cover
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
-DB_MODE = os.getenv("DB_MODE", "auto").strip().lower()  # auto | mysql | sqlite
+def _resolve_db_mode() -> str:
+    raw = os.getenv("BAYOG_DB_MODE")
+    if raw is None or not raw.strip():
+        raw = os.getenv("DB_MODE", "auto")
+    mode = raw.strip().lower()
+    if mode not in ("auto", "mysql", "sqlite"):
+        raise RuntimeError(
+            f"Invalid BAYOG_DB_MODE='{mode}'. Allowed values: 'auto' (MySQL with SQLite fallback), "
+            "'mysql' (strict clinic mode), or 'sqlite'."
+        )
+    return mode
+
+
+DB_MODE = _resolve_db_mode()  # auto | mysql | sqlite
 DB_HOST = os.getenv("DB_HOST", "localhost").strip()
 DB_PORT = int(os.getenv("DB_PORT", "3306"))
 DB_USER = os.getenv("DB_USER", "root").strip()
@@ -59,36 +72,52 @@ def _connect_sqlite() -> sqlite3.Connection:
 
 
 def detect_backend() -> str:
-    global DB_BACKEND
+    global DB_BACKEND, DB_MODE
+    DB_MODE = _resolve_db_mode()
     if DB_MODE == "sqlite":
         DB_BACKEND = "sqlite"
         return DB_BACKEND
 
-    if pymysql is not None:
-        try:
-            conn = _connect_mysql(with_db=True)
-            conn.close()
-            DB_BACKEND = "mysql"
-            return DB_BACKEND
-        except Exception as exc:
-            # Only attempt CREATE DATABASE if MySQL server responded with error 1049 (Unknown database)
-            err_code = exc.args[0] if getattr(exc, "args", None) else None
-            if err_code == 1049:
-                try:
-                    conn = _connect_mysql(with_db=False)
-                    with conn.cursor() as cur:
-                        cur.execute(
-                            f"CREATE DATABASE IF NOT EXISTS `{DB_NAME}` "
-                            "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci"
-                        )
-                    conn.close()
-                    DB_BACKEND = "mysql"
-                    return DB_BACKEND
-                except Exception:
-                    if DB_MODE == "mysql":
-                        raise exc
-            elif DB_MODE == "mysql":
-                raise exc
+    if pymysql is None:
+        if DB_MODE == "mysql":
+            raise RuntimeError(
+                "BAYOG_DB_MODE=mysql (strict clinic mode): PyMySQL is not installed. "
+                "Install PyMySQL or switch BAYOG_DB_MODE=auto."
+            )
+        DB_BACKEND = "sqlite"
+        return DB_BACKEND
+
+    try:
+        conn = _connect_mysql(with_db=True)
+        conn.close()
+        DB_BACKEND = "mysql"
+        return DB_BACKEND
+    except Exception as exc:
+        # Only attempt CREATE DATABASE if MySQL server responded with error 1049 (Unknown database)
+        err_code = exc.args[0] if getattr(exc, "args", None) else None
+        if err_code == 1049:
+            try:
+                conn = _connect_mysql(with_db=False)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        f"CREATE DATABASE IF NOT EXISTS `{DB_NAME}` "
+                        "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci"
+                    )
+                conn.close()
+                DB_BACKEND = "mysql"
+                return DB_BACKEND
+            except Exception as create_exc:
+                if DB_MODE == "mysql":
+                    raise RuntimeError(
+                        f"BAYOG_DB_MODE=mysql (strict clinic mode): could not create or connect to MySQL "
+                        f"database '{DB_NAME}' at {DB_HOST}:{DB_PORT} ({create_exc}). "
+                        "Refusing to fall back to SQLite."
+                    ) from create_exc
+        elif DB_MODE == "mysql":
+            raise RuntimeError(
+                f"BAYOG_DB_MODE=mysql (strict clinic mode): could not connect to MySQL at "
+                f"{DB_HOST}:{DB_PORT}/{DB_NAME} ({exc}). Refusing to fall back to SQLite."
+            ) from exc
 
     DB_BACKEND = "sqlite"
     return DB_BACKEND
@@ -362,7 +391,7 @@ def _create_base_tables_mysql(conn) -> None:
           `action` varchar(60) NOT NULL,
           `target_type` varchar(40) NOT NULL,
           `target_id` int(11) DEFAULT NULL,
-          `details` varchar(255) DEFAULT NULL,
+          `details` text DEFAULT NULL,
           `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
           PRIMARY KEY (`id`),
           KEY `idx_audit_created` (`created_at`),
@@ -530,7 +559,7 @@ def _create_base_tables_sqlite(conn) -> None:
           action VARCHAR(60) NOT NULL,
           target_type VARCHAR(40) NOT NULL,
           target_id INTEGER DEFAULT NULL,
-          details VARCHAR(255) DEFAULT NULL,
+          details TEXT DEFAULT NULL,
           created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
         """,
@@ -638,6 +667,28 @@ def _run_migrations(conn) -> None:
         "INT(11) DEFAULT NULL",
         "INTEGER DEFAULT NULL",
     )
+
+    # 6. audit_logs details column (safe idempotent add + widen VARCHAR(255) -> TEXT on MySQL for before/after diffs)
+    _add_column_if_missing(
+        conn,
+        "audit_logs",
+        "details",
+        "TEXT DEFAULT NULL",
+        "TEXT DEFAULT NULL",
+    )
+    if DB_BACKEND == "mysql":
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS "
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'audit_logs' AND COLUMN_NAME = 'details'",
+                    (DB_NAME,),
+                )
+                row = cur.fetchone()
+                if row and str(row.get("DATA_TYPE") or "").lower() == "varchar":
+                    cur.execute("ALTER TABLE `audit_logs` MODIFY COLUMN `details` TEXT DEFAULT NULL")
+        except Exception:
+            pass
 
     # On existing MySQL DBs where notices.household_id was NOT NULL, allow NULL
     # so verified patients without a household_id can also receive notices while

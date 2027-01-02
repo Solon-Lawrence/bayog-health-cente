@@ -228,7 +228,7 @@ CREATE TABLE `audit_logs` (
   `action` varchar(60) NOT NULL,
   `target_type` varchar(40) NOT NULL,
   `target_id` int(11) DEFAULT NULL,
-  `details` varchar(255) DEFAULT NULL,
+  `details` text DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 

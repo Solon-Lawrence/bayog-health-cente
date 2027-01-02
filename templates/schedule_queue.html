@@ -86,7 +86,7 @@
 <div class="card" style="padding:16px 18px;">
   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
     <h3 style="margin:0; font-size:16.5px;">Patient Check-Up Queue ({{ rows|length }})</h3>
-    <span style="font-size:12px; color:#52615d;">Active <strong>Waiting</strong> patients sort Priority Groups ahead of General in arrival order.</span>
+    <span style="font-size:12px; color:#52615d;">Active queue sorts: <strong>1) URGENT vitals</strong> → <strong>2) Attention vitals</strong> → <strong>3) Priority Group</strong> → <strong>4) Arrival</strong>.</span>
   </div>
   <div class="table-wrap">
     <table class="queue-table">
@@ -103,12 +103,23 @@
         {% set eff_temp = r.temperature or r.triage_temperature %}
         {% set eff_wt = r.weight_kg or r.triage_weight_kg %}
         {% set pg = r.priority_group or 'General' %}
-        <tr>
+        {% set q_flags = r|vital_flags %}
+        {% set is_urgent_row = (q_flags|selectattr('tier', 'equalto', 'urgent')|list|length) > 0 %}
+        {% set is_attention_row = (not is_urgent_row) and (q_flags|selectattr('tier', 'equalto', 'attention')|list|length) > 0 %}
+        <tr class="{{ 'queue-row-urgent' if is_urgent_row and r.status in ('Waiting', 'Scheduled') }}">
           <td>
             <strong style="font-size:14.5px; color:#123d32;">#{{ '%02d'|format(r.queue_no or loop.index) }}</strong>
+            {% if is_urgent_row and r.status in ('Waiting', 'Scheduled') %}
+              <div style="margin-top:3px;"><span class="badge badge-urgent" title="Moved to top of queue due to Urgent vital signs">URGENT</span></div>
+            {% endif %}
           </td>
           <td>
             <a href="/patients/{{ r.patient_id }}" style="color:#1b7a65; font-weight:600; text-decoration:none;">{{ r.full_name }}</a>
+            {% if is_urgent_row and r.status in ('Waiting', 'Scheduled') %}
+              <span class="badge badge-urgent" style="margin-left:4px; font-size:10.5px;">🚨 URGENT</span>
+            {% elif is_attention_row and r.status in ('Waiting', 'Scheduled') %}
+              <span class="badge badge-amber" style="margin-left:4px; font-size:10.5px;">⚠ Attention</span>
+            {% endif %}
             <div style="font-size:12px; color:#52615d;">{{ r.address or '—' }}</div>
             {% if r.completed_by %}
               <div style="font-size:11px; color:#666;">Done by {{ r.completed_by }}</div>
@@ -157,7 +168,6 @@
               </div>
             {% endif %}
 
-            {% set q_flags = r|vital_flags %}
             {% for qf in q_flags %}
               <div style="margin-top:4px;">
                 <span class="badge {{ 'badge-urgent' if qf.tier == 'urgent' else ('badge-red' if qf.level == 'danger' else 'badge-amber') }}" title="{{ qf.note }}">
@@ -306,7 +316,6 @@
 
     <form id="completeForm" method="POST" action="" novalidate>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="hidden" id="m_confirm_urgent" name="confirm_urgent_discharge" value="">
 
       <label for="m_provider">Attending Provider</label>
       <input type="text" id="m_provider" name="attending_provider" value="{{ schedule.doctor }}" minlength="2" maxlength="100" required>
@@ -350,7 +359,11 @@
       </div>
 
       <div id="modalUrgentDischargeWarn" class="vital-banner-urgent" role="alert" style="display:none;">
-        <strong>🚨 Urgent Vital Sign Safeguard:</strong> You selected <em>Treated &amp; Discharged</em> while an <strong>Urgent Clinical Review</strong> vital alert is present. Consider <em>For Follow-Up</em> or <em>Referred to Hospital/RHU</em>, or confirm clinical discharge on submit.
+        <strong>🚨 Urgent Vital Sign Safeguard:</strong> You selected <em>Treated &amp; Discharged</em> while an <strong>Urgent Clinical Review</strong> vital alert is present. Consider <em>For Follow-Up</em> or <em>Referred to Hospital/RHU</em>.
+        <label style="display:flex; align-items:center; gap:8px; margin:8px 0 0; cursor:pointer; font-weight:600; color:#741212;">
+          <input type="checkbox" id="m_confirm_urgent" name="confirm_urgent_discharge" value="1">
+          <span>I confirm this patient has been clinically evaluated and is safe for discharge despite the urgent vital alert.</span>
+        </label>
       </div>
 
       <label for="m_referral">Referral Destination / Reason (Optional)</label>
@@ -377,7 +390,7 @@
 
 <script>
   var defaultDoctor = {{ schedule.doctor|tojson }};
-  var reopenModalData = {{ reopen_modal|tojson }};
+  var reopenModalData = {{ (reopen_modal if reopen_modal is defined else none)|tojson }};
   var currentModalHasUrgent = false;
 
   function filterWalkinOptions() {
@@ -534,7 +547,7 @@
     form.dataset.submitting = "";
     form.querySelectorAll('button[type="submit"]').forEach(function (b) { b.disabled = false; b.classList.remove("is-loading"); });
     form.action = "/schedules/{{ schedule.id }}/queue/" + attId + "/complete";
-    document.getElementById("m_confirm_urgent").value = "";
+    document.getElementById("m_confirm_urgent").checked = false;
     document.getElementById("m_provider").value = defaultDoctor;
     document.getElementById("m_bp").value = btn.getAttribute("data-triage-bp") || "";
     document.getElementById("m_temp").value = btn.getAttribute("data-triage-temp") || "";
@@ -616,7 +629,8 @@
         }
 
         var flags = computeTwoTierFlags(bp, tp);
-        if (flags.urgent && disp === "Treated & Discharged") {
+        var confirmCb = document.getElementById("m_confirm_urgent");
+        if (flags.urgent && disp === "Treated & Discharged" && !(confirmCb && confirmCb.checked)) {
           var ok = confirm(
             "URGENT CLINICAL REVIEW WARNING:\n\n" +
             "This patient has an URGENT vital-sign alert (BP >= 180/120 or < 80/50, or Temp >= 39.0°C / < 35.0°C).\n\n" +
@@ -625,9 +639,11 @@
           if (!ok) {
             e.preventDefault();
             e.stopImmediatePropagation();
+            errBox.textContent = "Please check the Urgent Vital Sign discharge confirmation box or choose 'For Follow-Up' / 'Referred to Hospital/RHU'.";
+            errBox.style.display = "block";
             return;
           }
-          document.getElementById("m_confirm_urgent").value = "1";
+          if (confirmCb) confirmCb.checked = true;
         }
       });
     }
@@ -648,7 +664,7 @@
       document.getElementById("m_disposition").value = reopenModalData.disposition || "";
       document.getElementById("m_referral").value = reopenModalData.referral_details || "";
       document.getElementById("m_followup").value = reopenModalData.follow_up_date || "";
-      document.getElementById("m_confirm_urgent").value = reopenModalData.confirm_urgent_discharge ? "1" : "";
+      document.getElementById("m_confirm_urgent").checked = !!reopenModalData.confirm_urgent_discharge;
       document.getElementById("m_send_email").checked = !!reopenModalData.send_summary_email;
       document.getElementById("m_inc_details").checked = !!reopenModalData.include_clinical_details;
       if (reopenModalData.error) {

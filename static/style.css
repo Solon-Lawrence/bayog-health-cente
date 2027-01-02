@@ -728,6 +728,14 @@ button:disabled,
   flex-wrap: nowrap;
 }
 
+.queue-row-urgent td {
+  background: #fff5f5;
+}
+
+.queue-row-urgent:hover td {
+  background: #ffecec;
+}
+
 /* ---------- Patient Clinical Header ---------- */
 .patient-hero {
   background: #fff;

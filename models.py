@@ -342,6 +342,32 @@ def has_urgent_vital_flags(bp: Optional[str] = None, temperature: Optional[str] 
     return any(f.get("tier") == "urgent" for f in evaluate_vital_review_flags(bp, temperature))
 
 
+def validate_urgent_disposition(
+    bp: Optional[str],
+    temperature: Optional[str],
+    disposition: Optional[str],
+    confirm_urgent_discharge: bool = False,
+) -> Optional[str]:
+    """
+    Shared clinical disposition safety guard enforced across Queue Mark as Done,
+    Walk-In Visit recording, Visit Amendment, and protected API endpoints:
+      1. Requires an explicit valid disposition (never silently defaulted).
+      2. If urgent clinical vital flags are present (BP >= 180/120 or < 80/50,
+         Temp >= 39.0°C or < 35.0°C) and disposition is 'Treated & Discharged',
+         requires explicit confirm_urgent_discharge=True.
+    Returns an error message string if invalid, or None if safe to proceed.
+    """
+    disp = (disposition or "").strip()
+    if disp not in DISPOSITIONS:
+        return "Please explicitly select a patient Disposition before saving."
+    if has_urgent_vital_flags(bp, temperature) and disp == "Treated & Discharged" and not confirm_urgent_discharge:
+        return (
+            "Urgent Clinical Review Alert: BP or Temperature is in the Urgent range. "
+            "Please select 'For Follow-Up' or 'Referred to Hospital/RHU', or explicitly confirm urgent discharge."
+        )
+    return None
+
+
 def normalize_purok_address(raw: str) -> str:
     val = (raw or "").replace("\x00", "").strip()
     if not val:
@@ -677,6 +703,10 @@ class VisitCreateRequest(BaseModel):
     disposition: Literal[
         "Treated & Discharged", "For Follow-Up", "Referred to Hospital/RHU"
     ] = Field(default="Treated & Discharged")
+    confirm_urgent_discharge: bool = Field(
+        default=False,
+        description="Must be true to confirm 'Treated & Discharged' when an Urgent vital alert is present",
+    )
     referral_details: Optional[str] = Field(
         default=None, max_length=255, description="Optional referral destination and reason"
     )
@@ -751,7 +781,22 @@ class PatientUpdateRequest(PatientCreateRequest):
 
 
 class VisitUpdateRequest(VisitCreateRequest):
-    """Clinical visit amendment schema."""
+    """Clinical visit amendment schema requiring an explicit reason for audit trail."""
+
+    amendment_reason: str = Field(
+        ...,
+        min_length=3,
+        max_length=255,
+        description="Short reason explaining why this saved visit record is being amended",
+    )
+
+    @field_validator("amendment_reason")
+    @classmethod
+    def clean_amendment_reason(cls, v: str) -> str:
+        s = re.sub(r"\s+", " ", v.replace("\x00", "")).strip()
+        if len(s) < 3:
+            raise ValueError("Amendment reason is required (at least 3 characters).")
+        return s
 
 
 class TriageVitalsRequest(BaseModel):

@@ -76,6 +76,7 @@ from models import (
     validate_bp,
     validate_clinical_priority,
     validate_temperature,
+    validate_urgent_disposition,
     validate_weight_kg,
 )
 
@@ -464,7 +465,7 @@ def log_audit(
     try:
         uid = int(user["id"]) if (user and user.get("id") is not None) else None
         uname = str(user.get("username") or "")[:50] if user else None
-        safe_details = (details or "").replace("\x00", "").strip()[:255] or None
+        safe_details = (details or "").replace("\x00", "").strip()[:1500] or None
         insert(
             "INSERT INTO audit_logs (user_id, username, action, target_type, target_id, details, created_at) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s)",
@@ -2754,7 +2755,7 @@ def patient_view_get(request: Request, pid: int):
         return render(
             request,
             "patient_view.html",
-            {"patient": None, "visits": [], "households": [], "error": "Patient not found.", "visit_form": {}},
+            {"patient": None, "visits": [], "households": [], "error": "Patient not found.", "visit_form": {}, "reopen_amend_modal": None},
             active_page="patients",
             status_code=404,
         )
@@ -2780,9 +2781,41 @@ def patient_view_get(request: Request, pid: int):
             "error": "",
             "today": date.today().isoformat(),
             "visit_form": {},
+            "reopen_amend_modal": None,
         },
         active_page="patients",
     )
+
+
+def _build_visit_amendment_diff(
+    existing: Dict[str, Any], updated: Dict[str, Any], amendment_reason: str
+) -> str:
+    """Build a compact human-readable & auditable before/after diff string for visit amendments."""
+    tracked_fields = (
+        "visit_date",
+        "reason",
+        "attending_provider",
+        "bp",
+        "temperature",
+        "weight_kg",
+        "diagnosis",
+        "treatment",
+        "disposition",
+        "referral_details",
+        "follow_up_date",
+    )
+    diffs: List[str] = []
+    for fld in tracked_fields:
+        old_raw = existing.get(fld)
+        new_raw = updated.get(fld)
+        old_s = "" if old_raw is None else str(old_raw).strip()
+        new_s = "" if new_raw is None else str(new_raw).strip()
+        if old_s != new_s:
+            old_disp = old_s[:80] if old_s else "(empty)"
+            new_disp = new_s[:80] if new_s else "(empty)"
+            diffs.append(f'{fld}: "{old_disp}" -> "{new_disp}"')
+    changes_str = "; ".join(diffs) if diffs else "no field changes"
+    return f"Reason: {amendment_reason} | {changes_str}"[:1500]
 
 
 @app.post("/patients/{pid}", response_class=HTMLResponse, dependencies=[Depends(verify_csrf)], include_in_schema=False)
@@ -2797,7 +2830,8 @@ def patient_view_post(
     weight_kg: str = Form(""),
     diagnosis: str = Form(""),
     treatment: str = Form(""),
-    disposition: str = Form("Treated & Discharged"),
+    disposition: str = Form(""),
+    confirm_urgent_discharge: Optional[str] = Form(None),
     referral_details: str = Form(""),
     follow_up_date: str = Form(""),
 ):
@@ -2805,14 +2839,21 @@ def patient_view_post(
     if resp:
         return resp
     if not is_clinical_role(u["role"]):
-        flash(request, "Clinical access only: only a Nurse or Admin can record clinical visits.", "error")
+        flash(request, "Clinical access only: only a Doctor, Nurse, or Admin can record clinical visits.", "error")
         return RedirectResponse(f"/patients/{pid}", status_code=303)
     patient = _fetch_patient_with_household(pid)
     if not patient:
         return render(
             request,
             "patient_view.html",
-            {"patient": None, "visits": [], "households": [], "error": "Patient not found.", "visit_form": {}},
+            {
+                "patient": None,
+                "visits": [],
+                "households": [],
+                "error": "Patient not found.",
+                "visit_form": {},
+                "reopen_amend_modal": None,
+            },
             active_page="patients",
             status_code=404,
         )
@@ -2824,7 +2865,9 @@ def patient_view_post(
     bp_norm, bp_err = validate_bp(bp)
     temp_norm, temp_err = validate_temperature(temperature)
     wt_norm, wt_err = validate_weight_kg(weight_kg)
-    disp_clean = disposition.strip() if disposition.strip() in DISPOSITIONS else "Treated & Discharged"
+    disp_raw = disposition.strip()
+    urgent_confirmed = bool(confirm_urgent_discharge)
+    disp_err = validate_urgent_disposition(bp_norm, temp_norm, disp_raw, urgent_confirmed)
     ref_clean = referral_details.replace("\x00", "").strip()[:255] or None
     fup_raw = follow_up_date.strip()
     fup_obj = parse_date_obj(fup_raw) if fup_raw else None
@@ -2838,7 +2881,8 @@ def patient_view_post(
         "weight_kg": weight_kg.strip(),
         "diagnosis": diagnosis.strip(),
         "treatment": treatment.strip(),
-        "disposition": disp_clean,
+        "disposition": disp_raw,
+        "confirm_urgent_discharge": urgent_confirmed,
         "referral_details": referral_details.strip(),
         "follow_up_date": fup_raw,
     }
@@ -2860,6 +2904,8 @@ def patient_view_post(
         err = temp_err
     elif wt_err:
         err = wt_err
+    elif disp_err:
+        err = disp_err
     elif fup_raw and not fup_obj:
         err = "Please enter a valid follow-up date."
     elif fup_obj and fup_obj < vdate:
@@ -2907,6 +2953,7 @@ def patient_view_post(
                 "error": err,
                 "today": date.today().isoformat(),
                 "visit_form": visit_form,
+                "reopen_amend_modal": None,
             },
             active_page="patients",
             status_code=400,
@@ -2929,18 +2976,21 @@ def patient_view_post(
             wt_norm,
             diagnosis.replace("\x00", "").strip()[:2000] or None,
             treatment.replace("\x00", "").strip()[:2000] or None,
-            disp_clean,
+            disp_raw,
             ref_clean,
             fup_obj.isoformat() if fup_obj else None,
             now_str(),
         ),
     )
-    log_audit(u, "visit_recorded", "visit", vid, f"Walk-in visit for {patient['full_name']} ({reason_clean[:80]})")
+    audit_note = f"Walk-in visit for {patient['full_name']} ({reason_clean[:80]})"
+    if urgent_confirmed and disp_raw == "Treated & Discharged":
+        audit_note += " [Urgent vital discharge confirmed]"
+    log_audit(u, "visit_recorded", "visit", vid, audit_note)
     flash(request, "Clinical visit recorded.", "msg")
     return RedirectResponse(f"/patients/{pid}", status_code=303)
 
 
-@app.post("/patients/{pid}/visits/{vid}/edit", dependencies=[Depends(verify_csrf)], include_in_schema=False)
+@app.post("/patients/{pid}/visits/{vid}/edit", response_class=HTMLResponse, dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def patient_visit_edit_post(
     request: Request,
     pid: int,
@@ -2954,8 +3004,10 @@ def patient_visit_edit_post(
     diagnosis: str = Form(""),
     treatment: str = Form(""),
     disposition: str = Form(""),
+    confirm_urgent_discharge: Optional[str] = Form(None),
     referral_details: str = Form(""),
     follow_up_date: str = Form(""),
+    amendment_reason: str = Form(""),
 ):
     u, resp = require_html_user(request)
     if resp:
@@ -2982,9 +3034,12 @@ def patient_visit_edit_post(
     temp_norm, temp_err = validate_temperature(temperature)
     wt_norm, wt_err = validate_weight_kg(weight_kg)
     disp_clean = disposition.strip()
+    urgent_confirmed = bool(confirm_urgent_discharge)
+    disp_err = validate_urgent_disposition(bp_norm, temp_norm, disp_clean, urgent_confirmed)
     ref_clean = referral_details.replace("\x00", "").strip()[:255] or None
     fup_raw = follow_up_date.strip()
     fup_obj = parse_date_obj(fup_raw) if fup_raw else None
+    amend_reason_clean = re.sub(r"\s+", " ", amendment_reason.replace("\x00", "")).strip()[:255]
 
     err = ""
     if not vdate or len(reason_clean) < 2:
@@ -3001,16 +3056,72 @@ def patient_visit_edit_post(
         err = temp_err
     elif wt_err:
         err = wt_err
-    elif disp_clean not in DISPOSITIONS:
-        err = "Please select a valid patient disposition."
+    elif disp_err:
+        err = disp_err
     elif fup_raw and not fup_obj:
         err = "Please enter a valid follow-up date."
     elif fup_obj and fup_obj < vdate:
         err = "Follow-up date cannot be earlier than the visit date."
+    elif len(amend_reason_clean) < 3:
+        err = "Amendment reason is required (at least 3 characters) to update a saved clinical visit."
 
     if err:
-        flash(request, f"Could not amend visit: {err}", "error")
-        return RedirectResponse(f"/patients/{pid}", status_code=303)
+        visits = query(
+            """
+            SELECT id, visit_date, reason, schedule_id, attending_provider,
+                   bp, temperature, weight_kg, diagnosis, treatment, disposition,
+                   referral_details, follow_up_date
+            FROM visits WHERE patient_id = %s ORDER BY visit_date DESC, id DESC
+            """,
+            (pid,),
+        )
+        households = query("SELECT id, household_no, head_name FROM households ORDER BY household_no")
+        return render(
+            request,
+            "patient_view.html",
+            {
+                "patient": patient,
+                "visits": visits,
+                "households": households,
+                "error": "",
+                "today": date.today().isoformat(),
+                "visit_form": {},
+                "reopen_amend_modal": {
+                    "error": err,
+                    "vid": vid,
+                    "visit_date": visit_date.strip(),
+                    "attending_provider": attending_provider.strip(),
+                    "reason": reason.strip(),
+                    "bp": bp.strip(),
+                    "temperature": temperature.strip(),
+                    "weight_kg": weight_kg.strip(),
+                    "diagnosis": diagnosis.strip(),
+                    "treatment": treatment.strip(),
+                    "disposition": disp_clean,
+                    "confirm_urgent_discharge": urgent_confirmed,
+                    "referral_details": referral_details.strip(),
+                    "follow_up_date": fup_raw,
+                    "amendment_reason": amend_reason_clean,
+                },
+            },
+            active_page="patients",
+            status_code=400,
+        )
+
+    new_vals = {
+        "visit_date": vdate.isoformat(),
+        "reason": reason_clean,
+        "attending_provider": provider_clean or None,
+        "bp": bp_norm,
+        "temperature": temp_norm,
+        "weight_kg": wt_norm,
+        "diagnosis": diagnosis.replace("\x00", "").strip()[:2000] or None,
+        "treatment": treatment.replace("\x00", "").strip()[:2000] or None,
+        "disposition": disp_clean,
+        "referral_details": ref_clean,
+        "follow_up_date": fup_obj.isoformat() if fup_obj else None,
+    }
+    diff_summary = _build_visit_amendment_diff(existing_visit, new_vals, amend_reason_clean)
 
     run(
         """
@@ -3021,28 +3132,22 @@ def patient_visit_edit_post(
         WHERE id = %s AND patient_id = %s
         """,
         (
-            vdate.isoformat(),
-            reason_clean,
-            provider_clean or None,
-            bp_norm,
-            temp_norm,
-            wt_norm,
-            diagnosis.replace("\x00", "").strip()[:2000] or None,
-            treatment.replace("\x00", "").strip()[:2000] or None,
-            disp_clean,
-            ref_clean,
-            fup_obj.isoformat() if fup_obj else None,
+            new_vals["visit_date"],
+            new_vals["reason"],
+            new_vals["attending_provider"],
+            new_vals["bp"],
+            new_vals["temperature"],
+            new_vals["weight_kg"],
+            new_vals["diagnosis"],
+            new_vals["treatment"],
+            new_vals["disposition"],
+            new_vals["referral_details"],
+            new_vals["follow_up_date"],
             vid,
             pid,
         ),
     )
-    log_audit(
-        u,
-        "visit_amended",
-        "visit",
-        vid,
-        f"Amended visit #{vid} for {patient['full_name']} ({reason_clean[:70]})",
-    )
+    log_audit(u, "visit_amended", "visit", vid, diff_summary)
     flash(request, f"Clinical visit #{vid} amended and recorded in the audit log.", "msg")
     return RedirectResponse(f"/patients/{pid}", status_code=303)
 
@@ -3340,20 +3445,42 @@ def schedules_post(
 _PRIORITY_LANE_GROUPS = {"Pregnant", "Senior Citizen", "PWD", "Infant/Pediatric"}
 
 
-def _queue_row_sort_key(r: Dict[str, Any]) -> Tuple[int, int, str, int, int]:
+def _queue_row_sort_key(r: Dict[str, Any]) -> Tuple[int, int, int, int, int, str, int, int]:
     """
-    Sort queue rows so active Waiting patients appear first, with Priority Groups
-    (Pregnant, Senior Citizen, PWD, Infant/Pediatric) ahead of General while
-    preserving arrival order within each lane.
+    Active queue clinical acuity + priority sorting:
+      For active rows (Waiting / Scheduled):
+        1. Urgent clinical vital flag (BP >= 180/120 or < 80/50, Temp >= 39.0°C or < 35.0°C) FIRST
+        2. Attention-required clinical vital flag SECOND
+        3. Checked-in Waiting ahead of not-yet-arrived Scheduled (when no abnormal vital alert)
+        4. Priority Group (Pregnant, Senior Citizen, PWD, Infant/Pediatric) THIRD
+        5. Arrival / check-in time (or queue_no) FOURTH
+      Completed (Done) and No-Show rows remain ordered below the active queue.
     """
     st = r.get("status") or "Scheduled"
-    status_rank = {"Waiting": 0, "Scheduled": 1, "Done": 2, "No-Show": 3}.get(st, 4)
-    pg = (r.get("priority_group") or "General").strip()
-    is_priority_lane = 0 if pg in _PRIORITY_LANE_GROUPS else 1
-    lane_rank = is_priority_lane if st == "Waiting" else 0
-    arrived = str(r.get("checked_in_at") or "") if st == "Waiting" else ""
     qno = int(r["queue_no"]) if r.get("queue_no") is not None else 999999
-    return (status_rank, lane_rank, arrived, qno, int(r["id"]))
+    if st in ("Done", "No-Show"):
+        end_rank = 2 if st == "Done" else 3
+        return (end_rank, 2, 2, 1, 1, "", qno, int(r["id"]))
+
+    flags = evaluate_vital_review_flags(
+        r.get("bp") or r.get("triage_bp"),
+        r.get("temperature") or r.get("triage_temperature"),
+    )
+    if any(f.get("tier") == "urgent" for f in flags):
+        vital_rank = 0
+    elif any(f.get("tier") == "attention" for f in flags):
+        vital_rank = 1
+    else:
+        vital_rank = 2
+
+    st_sub = 0 if st == "Waiting" else 1
+    # Patients with Urgent or Attention vitals bubble ahead of all non-flagged rows;
+    # among non-flagged rows, Waiting (in clinic) stays ahead of Scheduled (not arrived).
+    active_group = 0 if vital_rank < 2 else st_sub
+    pg = (r.get("priority_group") or "General").strip()
+    lane_rank = 0 if pg in _PRIORITY_LANE_GROUPS else 1
+    arrived = str(r.get("checked_in_at") or "") if st == "Waiting" else ""
+    return (0, active_group, vital_rank, lane_rank, st_sub, arrived, qno, int(r["id"]))
 
 
 def _get_schedule_queue_data(sid: int) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]], Dict[str, Any]]:
@@ -3442,10 +3569,6 @@ def _complete_attendance_record(
     if att["status"] == "Done" or att.get("visit_id"):
         return False, "Check-up is already marked as Done for this patient (duplicate check-up prevented).", None
 
-    disp_clean = (disposition or "").strip()
-    if disp_clean not in DISPOSITIONS:
-        return False, "Please explicitly select a patient Disposition before saving.", None
-
     provider_raw = clean_name((attending_provider or "").replace("\x00", ""))[:100]
     if provider_raw and not is_valid_person_name(provider_raw):
         return False, "Attending provider name must contain at least 2 letters and only valid name characters.", None
@@ -3464,13 +3587,10 @@ def _complete_attendance_record(
     if wt_err:
         return False, wt_err, None
 
-    if has_urgent_vital_flags(bp_norm, temp_norm) and disp_clean == "Treated & Discharged" and not confirm_urgent_discharge:
-        return (
-            False,
-            "Urgent Clinical Review Alert: BP or Temperature is in the Urgent range. "
-            "Please select 'For Follow-Up' or 'Referred to Hospital/RHU', or explicitly confirm urgent discharge.",
-            None,
-        )
+    disp_clean = (disposition or "").strip()
+    disp_err = validate_urgent_disposition(bp_norm, temp_norm, disp_clean, confirm_urgent_discharge)
+    if disp_err:
+        return False, disp_err, None
 
     fup_raw = (follow_up_date or "").strip()
     fup = parse_date_obj(fup_raw) if fup_raw else None
@@ -5569,6 +5689,12 @@ def api_create_patient_visit(
             detail="Visit date cannot be earlier than the patient's birthdate.",
         )
 
+    disp_err = validate_urgent_disposition(
+        payload.bp, payload.temperature, payload.disposition, payload.confirm_urgent_discharge
+    )
+    if disp_err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=disp_err)
+
     recent_cutoff = (datetime.now() - timedelta(seconds=10)).strftime("%Y-%m-%d %H:%M:%S")
     dup_visit = query(
         "SELECT id FROM visits WHERE patient_id = %s AND visit_date = %s AND LOWER(reason) = LOWER(%s) "
@@ -5635,7 +5761,7 @@ def api_create_patient_visit(
 @app.put(
     "/api/patients/{patient_id}/visits/{visit_id}",
     tags=["Patients"],
-    summary="Amend an existing clinical visit record with audit logging",
+    summary="Amend an existing clinical visit record with before/after diff audit logging",
 )
 def api_amend_patient_visit(
     payload: VisitUpdateRequest,
@@ -5644,8 +5770,10 @@ def api_amend_patient_visit(
     current_user: Dict[str, Any] = Depends(require_api_clinical),
 ):
     patient = query("SELECT id, full_name, birthdate FROM patients WHERE id = %s", (patient_id,), one=True)
-    visit = query("SELECT id FROM visits WHERE id = %s AND patient_id = %s", (visit_id, patient_id), one=True)
-    if not patient or not visit:
+    existing_visit = query(
+        "SELECT * FROM visits WHERE id = %s AND patient_id = %s", (visit_id, patient_id), one=True
+    )
+    if not patient or not existing_visit:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Visit record not found.")
 
     patient_bd = parse_date_obj(patient.get("birthdate"))
@@ -5654,6 +5782,27 @@ def api_amend_patient_visit(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Visit date cannot be earlier than the patient's birthdate.",
         )
+
+    disp_err = validate_urgent_disposition(
+        payload.bp, payload.temperature, payload.disposition, payload.confirm_urgent_discharge
+    )
+    if disp_err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=disp_err)
+
+    new_vals = {
+        "visit_date": payload.visit_date.isoformat(),
+        "reason": payload.reason,
+        "attending_provider": (payload.attending_provider or "").strip() or current_user["full_name"],
+        "bp": (payload.bp or "").strip() or None,
+        "temperature": (payload.temperature or "").strip() or None,
+        "weight_kg": (payload.weight_kg or "").strip() or None,
+        "diagnosis": (payload.diagnosis or "").strip() or None,
+        "treatment": (payload.treatment or "").strip() or None,
+        "disposition": payload.disposition,
+        "referral_details": (payload.referral_details or "").strip()[:255] or None,
+        "follow_up_date": payload.follow_up_date.isoformat() if payload.follow_up_date else None,
+    }
+    diff_summary = _build_visit_amendment_diff(existing_visit, new_vals, payload.amendment_reason)
 
     run(
         """
@@ -5664,35 +5813,31 @@ def api_amend_patient_visit(
         WHERE id = %s AND patient_id = %s
         """,
         (
-            payload.visit_date.isoformat(),
-            payload.reason,
-            (payload.attending_provider or "").strip() or current_user["full_name"],
-            (payload.bp or "").strip() or None,
-            (payload.temperature or "").strip() or None,
-            (payload.weight_kg or "").strip() or None,
-            (payload.diagnosis or "").strip() or None,
-            (payload.treatment or "").strip() or None,
-            payload.disposition,
-            (payload.referral_details or "").strip()[:255] or None,
-            payload.follow_up_date.isoformat() if payload.follow_up_date else None,
+            new_vals["visit_date"],
+            new_vals["reason"],
+            new_vals["attending_provider"],
+            new_vals["bp"],
+            new_vals["temperature"],
+            new_vals["weight_kg"],
+            new_vals["diagnosis"],
+            new_vals["treatment"],
+            new_vals["disposition"],
+            new_vals["referral_details"],
+            new_vals["follow_up_date"],
             visit_id,
             patient_id,
         ),
     )
-    log_audit(
-        current_user,
-        "visit_amended",
-        "visit",
-        visit_id,
-        f"API amended visit #{visit_id} for {patient['full_name']} ({payload.reason[:70]})",
-    )
+    log_audit(current_user, "visit_amended", "visit", visit_id, diff_summary)
     return {
         "id": visit_id,
         "patient_id": patient_id,
-        "visit_date": payload.visit_date.isoformat(),
-        "reason": payload.reason,
-        "disposition": payload.disposition,
-        "referral_details": payload.referral_details,
+        "visit_date": new_vals["visit_date"],
+        "reason": new_vals["reason"],
+        "disposition": new_vals["disposition"],
+        "referral_details": new_vals["referral_details"],
+        "amendment_reason": payload.amendment_reason,
+        "audit_diff": diff_summary,
         "vital_review_flags": evaluate_vital_review_flags(payload.bp, payload.temperature),
     }
 
