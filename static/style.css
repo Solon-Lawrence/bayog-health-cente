@@ -160,14 +160,31 @@ summary:focus-visible {
   opacity: 0.94;
 }
 
-.nav .logout {
+.nav .logout,
+.nav .logout-form {
   margin-top: auto;
-  color: #ffc5c5;
   border-top: 1px solid rgba(255, 255, 255, 0.12);
   padding-top: 12px;
 }
 
-.nav .logout:hover {
+.nav .logout-btn {
+  width: 100%;
+  justify-content: flex-start;
+  background: transparent;
+  border: 0;
+  color: #ffc5c5;
+  padding: 11px 14px;
+  min-height: auto;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.nav .logout:hover,
+.nav .logout-btn:hover {
   background: #a83232;
   color: #fff;
 }

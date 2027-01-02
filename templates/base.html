@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token }}">
   <title>Barangay Bayog Health Center</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -43,7 +44,10 @@
         <a href="/admin/staff" class="{{ 'active' if active_page == 'manage_staff' }}">Manage Staff</a>
       {% endif %}
       <a href="/change-password" class="{{ 'active' if active_page == 'change_password' }}">Change Password</a>
-      <a href="/logout" class="logout">Logout</a>
+      <form method="POST" action="/logout" class="logout-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="logout-btn" data-loading-text="Logging out…">Logout</button>
+      </form>
     </nav>
   </aside>
 

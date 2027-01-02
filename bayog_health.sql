@@ -226,6 +226,23 @@ CREATE TABLE `audit_logs` (
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `password_reset_otps`
+--
+
+CREATE TABLE `password_reset_otps` (
+  `id` int(11) NOT NULL,
+  `token_hash` varchar(64) NOT NULL,
+  `user_id` int(11) NOT NULL,
+  `otp_hash` varchar(64) NOT NULL,
+  `contact` varchar(100) NOT NULL,
+  `expires_at` double NOT NULL,
+  `attempts` int(11) NOT NULL DEFAULT 0,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
 --
 -- Indexes for dumped tables
 --
@@ -276,6 +293,12 @@ ALTER TABLE `audit_logs`
   ADD KEY `idx_audit_created` (`created_at`),
   ADD KEY `idx_audit_user` (`user_id`);
 
+ALTER TABLE `password_reset_otps`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `uniq_otp_token_hash` (`token_hash`),
+  ADD KEY `idx_otp_user` (`user_id`),
+  ADD KEY `idx_otp_expires` (`expires_at`);
+
 --
 -- AUTO_INCREMENT for dumped tables
 --
@@ -307,6 +330,9 @@ ALTER TABLE `visits`
 ALTER TABLE `audit_logs`
   MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=1;
 
+ALTER TABLE `password_reset_otps`
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=1;
+
 --
 -- Constraints for dumped tables
 --
@@ -327,6 +353,9 @@ ALTER TABLE `schedule_attendance`
 ALTER TABLE `visits`
   ADD CONSTRAINT `visits_ibfk_1` FOREIGN KEY (`patient_id`) REFERENCES `patients` (`id`) ON DELETE CASCADE,
   ADD CONSTRAINT `visits_ibfk_2` FOREIGN KEY (`schedule_id`) REFERENCES `schedules` (`id`) ON DELETE SET NULL;
+
+ALTER TABLE `password_reset_otps`
+  ADD CONSTRAINT `otp_ibfk_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE;
 COMMIT;
 
 /*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;

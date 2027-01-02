@@ -24,6 +24,7 @@
   <div class="card" style="flex:1; min-width:290px; max-width:380px;">
     <h3 style="margin-top:0;">Add New Household</h3>
     <form method="POST" action="/households">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label for="household_no">Household Number</label>
       <input type="text" id="household_no" name="household_no" value="{{ fd.get('household_no', '') }}" minlength="2" maxlength="30" placeholder="e.g. H-004" required>
 

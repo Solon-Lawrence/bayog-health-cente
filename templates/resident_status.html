@@ -108,6 +108,7 @@
 
       {% set fd = form_data or {} %}
       <form method="POST" action="/resident-status">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <label for="full_name">Registered Full Name <span class="req">*</span></label>
         <input type="text" id="full_name" name="full_name" value="{{ fd.get('full_name', '') }}" minlength="2" maxlength="100" placeholder="Enter the exact name you registered with" required>
 

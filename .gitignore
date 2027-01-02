@@ -3,6 +3,8 @@ __pycache__/
 *.pyc
 .env
 .secret_key
+bayog_health.db
+*.db
 *.db-wal
 *.db-shm
 *.db-journal

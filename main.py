@@ -108,6 +108,8 @@ def _load_or_create_secret_key() -> str:
 
 
 SECRET_KEY = _load_or_create_secret_key()
+HTTPS_ONLY = os.getenv("BAYOG_HTTPS_ONLY", "0").strip().lower() in ("1", "true", "yes", "on")
+SESSION_MAX_AGE_SECONDS = 60 * 60 * 12  # 12 hours
 GMAIL_SENDER = os.getenv("BAYOG_GMAIL_SENDER", "").strip()
 GMAIL_APP_PASSWORD = os.getenv("BAYOG_GMAIL_APP_PASSWORD", "").strip()
 SEMAPHORE_API_KEY = os.getenv("SEMAPHORE_API_KEY", "").strip()
@@ -139,7 +141,8 @@ app.add_middleware(
     SessionMiddleware,
     secret_key=SECRET_KEY,
     same_site="lax",
-    https_only=False,
+    https_only=HTTPS_ONLY,
+    max_age=SESSION_MAX_AGE_SECONDS,
 )
 
 CACHEABLE_STATIC_PREFIXES = (
@@ -230,11 +233,17 @@ def _client_ip(request: Request) -> str:
     return "unknown"
 
 
-# Server-side OTP store keyed by random session token (never stores OTP or attempts in cookies)
-_OTP_LOCK = threading.Lock()
-_OTP_STORE: Dict[str, Dict[str, Any]] = {}
+# Database-backed OTP helpers (password_reset_otps table; never stores OTP or attempts in cookies)
 _OTP_TTL_SECONDS = 300
 _OTP_MAX_ATTEMPTS = 5
+
+
+def _hash_reset_token(token: str) -> str:
+    return hmac.new(
+        SECRET_KEY.encode("utf-8"),
+        f"reset-token:{token}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
 
 
 def _hash_otp(token: str, otp_code: str) -> str:
@@ -246,24 +255,67 @@ def _hash_otp(token: str, otp_code: str) -> str:
 
 
 def _prune_expired_otps() -> None:
-    now = time_mod.time()
-    expired = [k for k, v in _OTP_STORE.items() if now > float(v.get("expires_at", 0))]
-    for k in expired:
-        _OTP_STORE.pop(k, None)
+    run("DELETE FROM password_reset_otps WHERE expires_at < %s", (time_mod.time(),))
 
 
 def _create_otp_record(user_id: int, otp_code: str, contact: str) -> str:
     token = secrets.token_urlsafe(24)
-    with _OTP_LOCK:
-        _prune_expired_otps()
-        _OTP_STORE[token] = {
-            "user_id": user_id,
-            "otp_hash": _hash_otp(token, otp_code),
-            "contact": contact,
-            "expires_at": time_mod.time() + _OTP_TTL_SECONDS,
-            "attempts": 0,
-        }
+    token_hash = _hash_reset_token(token)
+    otp_hash = _hash_otp(token, otp_code)
+    expires_at = time_mod.time() + _OTP_TTL_SECONDS
+    _prune_expired_otps()
+    run("DELETE FROM password_reset_otps WHERE user_id = %s", (user_id,))
+    insert(
+        "INSERT INTO password_reset_otps (token_hash, user_id, otp_hash, contact, expires_at, attempts, created_at) "
+        "VALUES (%s, %s, %s, %s, %s, 0, %s)",
+        (token_hash, user_id, otp_hash, contact[:100], expires_at, now_str()),
+    )
     return token
+
+
+def _get_otp_record(token: str) -> Optional[Dict[str, Any]]:
+    if not token:
+        return None
+    return query(
+        "SELECT id, token_hash, user_id, otp_hash, contact, expires_at, attempts "
+        "FROM password_reset_otps WHERE token_hash = %s LIMIT 1",
+        (_hash_reset_token(token),),
+        one=True,
+    )
+
+
+def _delete_otp_record(token: str) -> None:
+    if not token:
+        return
+    run("DELETE FROM password_reset_otps WHERE token_hash = %s", (_hash_reset_token(token),))
+
+
+# ---------- CSRF Protection (Per-Session Synchronizer Token) ----------
+def get_csrf_token(request: Request) -> str:
+    tok = request.session.get("csrf_token")
+    if not isinstance(tok, str) or len(tok) < 20:
+        tok = secrets.token_urlsafe(32)
+        request.session["csrf_token"] = tok
+    return tok
+
+
+async def verify_csrf(request: Request) -> None:
+    expected = request.session.get("csrf_token")
+    if not isinstance(expected, str) or not expected:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Missing session CSRF token. Please refresh the page and try again.",
+        )
+    submitted = request.headers.get("x-csrf-token") or ""
+    if not submitted:
+        form = await request.form()
+        raw_val = form.get("csrf_token")
+        submitted = str(raw_val) if raw_val is not None else ""
+    if not submitted or not hmac.compare_digest(submitted, expected):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid or missing CSRF token. Please refresh the page and try again.",
+        )
 
 
 def _is_valid_id(val: int) -> bool:
@@ -479,6 +531,7 @@ def render(
     ctx: Dict[str, Any] = {
         "request": request,
         "session": request.session,
+        "csrf_token": get_csrf_token(request),
         "user_role": sess_role,
         "is_admin_user": is_admin_role(sess_role),
         "is_clinical_user": is_clinical_role(sess_role),
@@ -1229,7 +1282,7 @@ def login_get(request: Request):
     return render(request, "login.html", {"error": "", "mode": "login"})
 
 
-@app.post("/login", response_class=HTMLResponse, include_in_schema=False)
+@app.post("/login", response_class=HTMLResponse, dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def login_post(
     request: Request,
     username: str = Form(""),
@@ -1263,6 +1316,7 @@ def login_post(
         request.session["user_id"] = user["id"]
         request.session["full_name"] = user["full_name"]
         request.session["role"] = normalize_role(user["role"])
+        request.session["csrf_token"] = secrets.token_urlsafe(32)
         return RedirectResponse("/dashboard", status_code=303)
 
     _rate_limiter.record("login_fail", ip, window_seconds=300)
@@ -1279,7 +1333,7 @@ def register_get(request: Request):
     return render(request, "login.html", {"error": "", "mode": "register", "form_data": {}})
 
 
-@app.post("/register", response_class=HTMLResponse, include_in_schema=False)
+@app.post("/register", response_class=HTMLResponse, dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def register_post(
     request: Request,
     full_name: str = Form(""),
@@ -1403,7 +1457,7 @@ def forgot_password_get(request: Request):
     return render(request, "login.html", {"error": "", "mode": "forgot"})
 
 
-@app.post("/forgot-password", response_class=HTMLResponse, include_in_schema=False)
+@app.post("/forgot-password", response_class=HTMLResponse, dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def forgot_password_post(
     request: Request,
     step: str = Form("request"),
@@ -1504,10 +1558,9 @@ def forgot_password_post(
         # Invalidate any previous OTP token held by this session
         old_token = request.session.pop("reset_token", None)
         if old_token:
-            with _OTP_LOCK:
-                _OTP_STORE.pop(old_token, None)
+            _delete_otp_record(old_token)
 
-        # Store ONLY a random opaque token in the session cookie; OTP hash/attempts/user_id stay server-side
+        # Persist hashed OTP in DB; cookie stores ONLY the opaque random reset_token
         reset_token = _create_otp_record(user["id"], otp_code, target)
         request.session["reset_token"] = reset_token
         return render(
@@ -1526,30 +1579,44 @@ def forgot_password_post(
                 status_code=400,
             )
 
-        with _OTP_LOCK:
-            _prune_expired_otps()
-            rec = _OTP_STORE.get(reset_token)
-            if not rec:
-                request.session.pop("reset_token", None)
-                return render(
-                    request,
-                    "login.html",
-                    {"mode": "forgot", "error": "OTP has expired or is invalid. Please request a new one."},
-                    status_code=400,
-                )
+        _prune_expired_otps()
+        rec = _get_otp_record(reset_token)
+        if not rec:
+            request.session.pop("reset_token", None)
+            return render(
+                request,
+                "login.html",
+                {"mode": "forgot", "error": "OTP has expired or is invalid. Please request a new one."},
+                status_code=400,
+            )
 
-            if time_mod.time() > float(rec["expires_at"]):
-                _OTP_STORE.pop(reset_token, None)
-                request.session.pop("reset_token", None)
-                return render(
-                    request,
-                    "login.html",
-                    {"mode": "forgot", "error": "OTP has expired. Please request a new one."},
-                    status_code=400,
-                )
+        if time_mod.time() > float(rec["expires_at"]):
+            run("DELETE FROM password_reset_otps WHERE id = %s", (rec["id"],))
+            request.session.pop("reset_token", None)
+            return render(
+                request,
+                "login.html",
+                {"mode": "forgot", "error": "OTP has expired. Please request a new one."},
+                status_code=400,
+            )
 
-            if int(rec["attempts"]) >= _OTP_MAX_ATTEMPTS:
-                _OTP_STORE.pop(reset_token, None)
+        if int(rec["attempts"]) >= _OTP_MAX_ATTEMPTS:
+            run("DELETE FROM password_reset_otps WHERE id = %s", (rec["id"],))
+            request.session.pop("reset_token", None)
+            return render(
+                request,
+                "login.html",
+                {"mode": "forgot", "error": "Too many failed OTP attempts. Please request a new OTP."},
+                status_code=429,
+            )
+
+        candidate_hash = _hash_otp(reset_token, otp.strip())
+        if not secrets.compare_digest(candidate_hash, str(rec["otp_hash"])):
+            new_attempts = int(rec["attempts"]) + 1
+            remaining = _OTP_MAX_ATTEMPTS - new_attempts
+            contact_display = rec.get("contact", "")
+            if remaining <= 0:
+                run("DELETE FROM password_reset_otps WHERE id = %s", (rec["id"],))
                 request.session.pop("reset_token", None)
                 return render(
                     request,
@@ -1557,34 +1624,20 @@ def forgot_password_post(
                     {"mode": "forgot", "error": "Too many failed OTP attempts. Please request a new OTP."},
                     status_code=429,
                 )
+            run("UPDATE password_reset_otps SET attempts = %s WHERE id = %s", (new_attempts, rec["id"]))
+            return render(
+                request,
+                "login.html",
+                {
+                    "mode": "verify_otp",
+                    "contact": contact_display,
+                    "error": f"Invalid OTP code. {remaining} attempt(s) remaining.",
+                },
+                status_code=400,
+            )
 
-            candidate_hash = _hash_otp(reset_token, otp.strip())
-            if not secrets.compare_digest(candidate_hash, str(rec["otp_hash"])):
-                rec["attempts"] = int(rec["attempts"]) + 1
-                remaining = _OTP_MAX_ATTEMPTS - int(rec["attempts"])
-                contact_display = rec.get("contact", "")
-                if remaining <= 0:
-                    _OTP_STORE.pop(reset_token, None)
-                    request.session.pop("reset_token", None)
-                    return render(
-                        request,
-                        "login.html",
-                        {"mode": "forgot", "error": "Too many failed OTP attempts. Please request a new OTP."},
-                        status_code=429,
-                    )
-                return render(
-                    request,
-                    "login.html",
-                    {
-                        "mode": "verify_otp",
-                        "contact": contact_display,
-                        "error": f"Invalid OTP code. {remaining} attempt(s) remaining.",
-                    },
-                    status_code=400,
-                )
-
-            contact_display = rec.get("contact", "")
-            uid = rec["user_id"]
+        contact_display = rec.get("contact", "")
+        uid = rec["user_id"]
 
         if len(new_password) < 8:
             return render(
@@ -1620,8 +1673,7 @@ def forgot_password_post(
                 status_code=400,
             )
 
-        with _OTP_LOCK:
-            _OTP_STORE.pop(reset_token, None)
+        run("DELETE FROM password_reset_otps WHERE id = %s", (rec["id"],))
         request.session.pop("reset_token", None)
 
         u = query("SELECT username, status FROM users WHERE id = %s", (uid,), one=True)
@@ -1646,10 +1698,12 @@ def forgot_password_post(
     return render(request, "login.html", {"error": "", "mode": "forgot"})
 
 
-@app.get("/logout", include_in_schema=False)
+@app.post("/logout", dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def logout(request: Request):
     request.session.clear()
-    return RedirectResponse("/login", status_code=303)
+    resp = RedirectResponse("/login", status_code=303)
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return resp
 
 
 # ---------- Public Resident Self-Registration ----------
@@ -1676,7 +1730,7 @@ def resident_register_get(request: Request):
     )
 
 
-@app.post("/resident-register", response_class=HTMLResponse, include_in_schema=False)
+@app.post("/resident-register", response_class=HTMLResponse, dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def resident_register_post(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -1945,7 +1999,7 @@ def resident_status_get(request: Request):
     )
 
 
-@app.post("/resident-status", response_class=HTMLResponse, include_in_schema=False)
+@app.post("/resident-status", response_class=HTMLResponse, dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def resident_status_post(
     request: Request,
     full_name: str = Form(""),
@@ -2183,7 +2237,7 @@ def dashboard(request: Request):
     )
 
 
-@app.post("/visits/{vid}/remind-followup", include_in_schema=False)
+@app.post("/visits/{vid}/remind-followup", dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def visit_remind_followup_post(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -2321,7 +2375,7 @@ def patients_pending_get(request: Request, search: str = Query("")):
     return _render_patients_page(request, status_filter="Pending", search=search)
 
 
-@app.post("/patients", response_class=HTMLResponse, include_in_schema=False)
+@app.post("/patients", response_class=HTMLResponse, dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def patients_post(
     request: Request,
     full_name: str = Form(""),
@@ -2432,7 +2486,7 @@ def patients_post(
     )
 
 
-@app.post("/patients/{pid}/verify", include_in_schema=False)
+@app.post("/patients/{pid}/verify", dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def patient_verify_post(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -2477,7 +2531,7 @@ def patient_verify_post(
     return RedirectResponse(f"/patients?status={safe_next}", status_code=303)
 
 
-@app.post("/patients/{pid}/reject", include_in_schema=False)
+@app.post("/patients/{pid}/reject", dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def patient_reject_post(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -2528,7 +2582,7 @@ def _fetch_patient_with_household(pid: int) -> Optional[Dict[str, Any]]:
     )
 
 
-@app.post("/patients/{pid}/update", include_in_schema=False)
+@app.post("/patients/{pid}/update", dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def patient_update_post(
     request: Request,
     pid: int,
@@ -2663,7 +2717,7 @@ def patient_view_get(request: Request, pid: int):
     )
 
 
-@app.post("/patients/{pid}", response_class=HTMLResponse, include_in_schema=False)
+@app.post("/patients/{pid}", response_class=HTMLResponse, dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def patient_view_post(
     request: Request,
     pid: int,
@@ -2837,7 +2891,7 @@ def households_get(request: Request, search: str = Query("")):
     )
 
 
-@app.post("/households", response_class=HTMLResponse, include_in_schema=False)
+@app.post("/households", response_class=HTMLResponse, dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def households_post(
     request: Request,
     household_no: str = Form(""),
@@ -2915,7 +2969,7 @@ def schedules_get(request: Request, edit: str = Query("")):
     )
 
 
-@app.post("/schedules", response_class=HTMLResponse, include_in_schema=False)
+@app.post("/schedules", response_class=HTMLResponse, dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def schedules_post(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -3266,7 +3320,7 @@ def schedule_queue_get(request: Request, sid: int):
     )
 
 
-@app.post("/schedules/{sid}/queue/add-purok", include_in_schema=False)
+@app.post("/schedules/{sid}/queue/add-purok", dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def schedule_queue_add_purok(request: Request, sid: int, purok: str = Form("ALL")):
     u, resp = require_html_user(request)
     if resp:
@@ -3341,7 +3395,7 @@ def schedule_queue_add_purok(request: Request, sid: int, purok: str = Form("ALL"
     return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
 
-@app.post("/schedules/{sid}/queue/add-patient", include_in_schema=False)
+@app.post("/schedules/{sid}/queue/add-patient", dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def schedule_queue_add_patient(request: Request, sid: int, patient_id: str = Form("")):
     u, resp = require_html_user(request)
     if resp:
@@ -3405,7 +3459,7 @@ def schedule_queue_add_patient(request: Request, sid: int, patient_id: str = For
     return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
 
-@app.post("/schedules/{sid}/queue/{att_id}/checkin", include_in_schema=False)
+@app.post("/schedules/{sid}/queue/{att_id}/checkin", dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def schedule_queue_checkin(request: Request, sid: int, att_id: int):
     u, resp = require_html_user(request)
     if resp:
@@ -3440,7 +3494,7 @@ def schedule_queue_checkin(request: Request, sid: int, att_id: int):
     return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
 
-@app.post("/schedules/{sid}/queue/{att_id}/noshow", include_in_schema=False)
+@app.post("/schedules/{sid}/queue/{att_id}/noshow", dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def schedule_queue_noshow(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -3495,7 +3549,7 @@ def schedule_queue_noshow(
     return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
 
-@app.post("/schedules/{sid}/queue/{att_id}/complete", include_in_schema=False)
+@app.post("/schedules/{sid}/queue/{att_id}/complete", dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def schedule_queue_complete(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -3752,7 +3806,7 @@ def notices_get(
     )
 
 
-@app.post("/notices", include_in_schema=False)
+@app.post("/notices", dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def notices_post(
     request: Request,
     action: str = Form(""),
@@ -3882,7 +3936,7 @@ def _mark_notices_queued(schedule_id: int, notice_ids: List[int]) -> None:
         )
 
 
-@app.post("/notices/email-selected", include_in_schema=False)
+@app.post("/notices/email-selected", dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def notices_email_selected(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -3931,7 +3985,7 @@ def notices_email_selected(
     return RedirectResponse(_notices_redirect_url(sid, purok, priority_group), status_code=303)
 
 
-@app.post("/notices/email-unsent", include_in_schema=False)
+@app.post("/notices/email-unsent", dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def notices_email_unsent(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -4075,7 +4129,7 @@ def import_get(request: Request):
     return render(request, "import.html", {"error": "", "result": None}, active_page="import")
 
 
-@app.post("/import", response_class=HTMLResponse, include_in_schema=False)
+@app.post("/import", response_class=HTMLResponse, dependencies=[Depends(verify_csrf)], include_in_schema=False)
 async def import_post(
     request: Request,
     type: str = Form(""),
@@ -4400,7 +4454,7 @@ def change_password_get(request: Request):
     return render(request, "change_password.html", {"error": ""}, active_page="change_password")
 
 
-@app.post("/change-password", response_class=HTMLResponse, include_in_schema=False)
+@app.post("/change-password", response_class=HTMLResponse, dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def change_password_post(
     request: Request,
     current: str = Form(""),
@@ -4485,7 +4539,7 @@ def manage_staff_get(request: Request, q: str = Query("")):
     )
 
 
-@app.post("/admin/staff", include_in_schema=False)
+@app.post("/admin/staff", dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def manage_staff_post(
     request: Request,
     action: str = Form(""),

@@ -33,6 +33,7 @@
   <div class="card" style="flex:1.2; min-width:300px;">
     <h3 style="margin-top:0;">Import Records (.csv or .xlsx)</h3>
     <form method="POST" action="/import" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label for="type">What are you importing?</label>
       <select id="type" name="type" required>
         <option value="households">Households</option>

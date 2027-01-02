@@ -46,6 +46,7 @@
     <h3 style="margin-top:0; font-size:16px;">1. Add Verified Patients by Purok</h3>
     <p style="margin:0 0 10px; font-size:12.5px; color:#666;">Bulk-adds Verified residents from the selected Purok, skipping patients already queued.</p>
     <form method="POST" action="/schedules/{{ schedule.id }}/queue/add-purok" style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <select name="purok" style="margin:0; flex:1; min-width:190px;">
         <option value="ALL">All Puroks (Brgy. Bayog)</option>
         {% for p in purok_options %}
@@ -60,6 +61,7 @@
     <h3 style="margin-top:0; font-size:16px;">2. Add Single Walk-In Verified Patient</h3>
     <p style="margin:0 0 10px; font-size:12.5px; color:#666;">Type to filter Verified patients not yet queued for this service.</p>
     <form method="POST" action="/schedules/{{ schedule.id }}/queue/add-patient" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="text" id="walkinSearch" maxlength="100" placeholder="Filter patient name..." style="margin:0; width:170px;" oninput="filterWalkinOptions()">
       <select name="patient_id" id="walkinSelect" style="margin:0; flex:1; min-width:210px;" required>
         <option value="">-- Select Verified Patient ({{ available_patients|length }} available) --</option>
@@ -148,6 +150,7 @@
             {% elif schedule.status == 'Active' %}
               {% if r.status != 'Waiting' %}
                 <form method="POST" action="/schedules/{{ schedule.id }}/queue/{{ r.id }}/checkin" style="display:inline;">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                   <button type="submit" class="btn-sm btn-blue" data-loading-text="Checking In…">Check In</button>
                 </form>
               {% endif %}
@@ -166,6 +169,7 @@
               {% if r.status != 'No-Show' %}
                 <form method="POST" action="/schedules/{{ schedule.id }}/queue/{{ r.id }}/noshow" style="display:inline;"
                       data-confirm-name="{{ r.full_name }}" onsubmit="return confirmNoShow(this);">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                   <button type="submit" class="btn-sm btn-red">No-Show</button>
                 </form>
               {% endif %}
@@ -212,6 +216,7 @@
     </div>
 
     <form id="completeForm" method="POST" action="">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label for="m_provider">Attending Provider</label>
       <input type="text" id="m_provider" name="attending_provider" value="{{ schedule.doctor }}" minlength="2" maxlength="100" required>
 

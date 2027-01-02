@@ -212,6 +212,7 @@
 
       {% set fd = form_data or {} %}
       <form id="residentRegForm" method="POST" action="/resident-register" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <!-- Section 1: Personal Info -->
         <div class="form-section">
           <div class="section-heading">

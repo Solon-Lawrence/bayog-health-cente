@@ -18,6 +18,7 @@
   <div class="card" style="flex:1; min-width:300px; max-width:400px;">
     <h3 style="margin-top:0;">{{ 'Edit Schedule' if edit else 'Add New Schedule' }}</h3>
     <form method="POST" action="/schedules">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="action" value="{{ 'update' if edit else 'add' }}">
       {% if edit %}
         <input type="hidden" name="id" value="{{ edit.id }}">
@@ -102,6 +103,7 @@
               {% endif %}
               {% if r.status == 'Active' and is_admin_user %}
                 <form method="POST" action="/schedules" style="display:inline;">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                   <input type="hidden" name="action" value="cancel">
                   <input type="hidden" name="id" value="{{ r.id }}">
                   <button type="submit" class="btn-sm btn-red" onclick="return confirm('Cancel this schedule?');">Cancel</button>

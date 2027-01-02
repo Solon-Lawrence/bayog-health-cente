@@ -363,6 +363,23 @@ def _create_base_tables_mysql(conn) -> None:
           KEY `idx_audit_user` (`user_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
         """,
+        """
+        CREATE TABLE IF NOT EXISTS `password_reset_otps` (
+          `id` int(11) NOT NULL AUTO_INCREMENT,
+          `token_hash` varchar(64) NOT NULL,
+          `user_id` int(11) NOT NULL,
+          `otp_hash` varchar(64) NOT NULL,
+          `contact` varchar(100) NOT NULL,
+          `expires_at` double NOT NULL,
+          `attempts` int(11) NOT NULL DEFAULT 0,
+          `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (`id`),
+          UNIQUE KEY `uniq_otp_token_hash` (`token_hash`),
+          KEY `idx_otp_user` (`user_id`),
+          KEY `idx_otp_expires` (`expires_at`),
+          CONSTRAINT `otp_ibfk_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+        """,
     ]
     with conn.cursor() as cur:
         for s in stmts:
@@ -503,6 +520,19 @@ def _create_base_tables_sqlite(conn) -> None:
           target_id INTEGER DEFAULT NULL,
           details VARCHAR(255) DEFAULT NULL,
           created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS password_reset_otps (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          token_hash VARCHAR(64) NOT NULL UNIQUE,
+          user_id INTEGER NOT NULL,
+          otp_hash VARCHAR(64) NOT NULL,
+          contact VARCHAR(100) NOT NULL,
+          expires_at REAL NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         )
         """,
     ]

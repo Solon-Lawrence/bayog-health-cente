@@ -51,6 +51,7 @@
     {% if patient.verification_status == 'Pending' %}
       <div class="no-print" style="display:flex; gap:8px; flex-wrap:wrap;">
         <form method="POST" action="/patients/{{ patient.id }}/verify" style="margin:0;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="next_status" value="Pending">
           <button type="submit" class="btn-sm" data-loading-text="Approving…">✓ Approve &amp; Verify</button>
         </form>
@@ -128,6 +129,7 @@
             Edit {{ 'Clinical Profile (Allergies, Priority, Household, Contact)' if is_clinical_user else 'Contact & Household Info' }}
           </summary>
           <form method="POST" action="/patients/{{ patient.id }}/update" style="margin-top:12px;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <label for="u_purok">Purok (Brgy. Bayog)</label>
             <select id="u_purok" name="purok">
               {% if patient.address not in purok_options %}
@@ -190,6 +192,7 @@
         {% else %}
         {% set vf = visit_form or {} %}
         <form method="POST" action="/patients/{{ patient.id }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <div class="grid-2">
             <div>
               <label for="visit_date">Visit Date</label>

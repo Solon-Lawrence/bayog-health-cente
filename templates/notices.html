@@ -70,6 +70,7 @@
     <div style="display:flex; gap:8px; flex-wrap:wrap;">
       {% if schedule.status == 'Active' %}
         <form method="POST" action="/notices" style="margin:0;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="action" value="prepare">
           <input type="hidden" name="schedule_id" value="{{ sid }}">
           <input type="hidden" name="purok" value="{{ purok_filter }}">
@@ -99,6 +100,7 @@
           <button type="button" id="emailSelectedBtn" class="btn-sm" onclick="submitEmailSelected()">Email Selected</button>
 
           <form method="POST" action="/notices/email-unsent" style="margin:0; display:inline;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="schedule_id" value="{{ sid }}">
             <input type="hidden" name="purok" value="{{ purok_filter }}">
             <input type="hidden" name="priority_group" value="{{ priority_filter }}">
@@ -112,6 +114,7 @@
 
     <!-- Hidden form for Email Selected -->
     <form id="emailSelectedForm" method="POST" action="/notices/email-selected" style="display:none;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="schedule_id" value="{{ sid }}">
       <input type="hidden" name="purok" value="{{ purok_filter }}">
       <input type="hidden" name="priority_group" value="{{ priority_filter }}">
@@ -181,6 +184,7 @@
             </td>
             <td>
               <form method="POST" action="/notices" style="margin:0;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="action" value="toggle">
                 <input type="hidden" name="schedule_id" value="{{ sid }}">
                 <input type="hidden" name="notice_id" value="{{ r.id }}">

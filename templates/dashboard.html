@@ -129,6 +129,7 @@
             <td class="no-print" style="white-space:nowrap;">
               {% if f.email %}
                 <form method="POST" action="/visits/{{ f.visit_id }}/remind-followup" style="margin:0; display:inline;">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                   <button type="submit" class="btn-sm {{ 'btn-gray' if f.followup_reminded_at else 'btn-blue' }}">
                     {{ 'Resend Reminder' if f.followup_reminded_at else 'Send Reminder' }}
                   </button>
