@@ -42,6 +42,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from database import (
     BASE_DIR,
+    atomic_enqueue_patients,
     get_backend,
     init_db,
     insert,
@@ -61,6 +62,7 @@ from models import (
     PatientVerifyRequest,
     PublicResidentRegisterRequest,
     PublicStatusLookupRequest,
+    QueueAddPatientRequest,
     ScheduleCreateRequest,
     TriageVitalsRequest,
     VisitCreateRequest,
@@ -1085,7 +1087,7 @@ def _send_schedule_change_emails_background(
 
 
 def _auto_queue_preferred_schedule(patient_id: int, preferred_schedule_id: Optional[int]) -> Optional[Dict[str, Any]]:
-    """When a pending resident with a preferred upcoming Active schedule is approved, auto-add them to its queue."""
+    """When a pending resident with a preferred upcoming Active schedule is approved, auto-add them atomically."""
     if not preferred_schedule_id or not _is_valid_id(int(preferred_schedule_id)):
         return None
     sched = query(
@@ -1095,33 +1097,20 @@ def _auto_queue_preferred_schedule(patient_id: int, preferred_schedule_id: Optio
     )
     if not sched:
         return None
-    existing = query(
-        "SELECT id, queue_no FROM schedule_attendance WHERE schedule_id = %s AND patient_id = %s",
-        (sched["id"], patient_id),
-        one=True,
-    )
-    if existing:
-        qno = existing["queue_no"] or 1
-    else:
-        max_slots = sched.get("max_slots")
-        if max_slots is not None and int(max_slots) > 0:
-            cur_cnt = int(
-                query(
-                    "SELECT COUNT(*) AS n FROM schedule_attendance WHERE schedule_id = %s",
-                    (sched["id"],),
-                    one=True,
-                )["n"]
-            )
-            if cur_cnt >= int(max_slots):
-                return None
-        qno = _next_queue_no(sched["id"])
-        run(
-            insert_ignore_sql(
-                "schedule_attendance (schedule_id, patient_id, queue_no, status)",
-                "VALUES (%s, %s, %s, 'Scheduled')",
-            ),
-            (sched["id"], patient_id, qno),
+    enq = atomic_enqueue_patients(int(sched["id"]), [int(patient_id)])
+    if not enq["found"] or not enq["active"]:
+        return None
+    if enq["added"]:
+        qno = enq["added"][0][1]
+    elif enq["already_queued"]:
+        existing = query(
+            "SELECT queue_no FROM schedule_attendance WHERE schedule_id = %s AND patient_id = %s",
+            (sched["id"], patient_id),
+            one=True,
         )
+        qno = (existing["queue_no"] if existing else None) or 1
+    else:
+        return None
     return {
         "schedule_id": sched["id"],
         "service": sched["service"],
@@ -3715,39 +3704,21 @@ def schedule_queue_add_purok(request: Request, sid: int, purok: str = Form("ALL"
         )
         label = purok_norm
 
-    existing_rows = query(
-        "SELECT patient_id FROM schedule_attendance WHERE schedule_id = %s",
-        (sid,),
-    )
-    existing_ids = {r["patient_id"] for r in existing_rows}
-    max_slots = int(schedule["max_slots"]) if schedule.get("max_slots") is not None else None
-    remaining = (max_slots - len(existing_ids)) if max_slots is not None else None
-
-    if remaining is not None and remaining <= 0:
-        flash(request, f"Queue is full (capacity limit of {max_slots} slots reached).", "error")
+    enq = atomic_enqueue_patients(sid, [int(c["id"]) for c in candidates])
+    if not enq["found"]:
+        flash(request, "Schedule not found.", "error")
+        return RedirectResponse("/schedules", status_code=303)
+    if not enq["active"]:
+        flash(request, "Cannot add patients to a Cancelled schedule.", "error")
         return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
-    next_no = _next_queue_no(sid)
-    added = 0
-    skipped_cap = 0
-    for c in candidates:
-        if c["id"] in existing_ids:
-            continue
-        if remaining is not None and added >= remaining:
-            skipped_cap += 1
-            continue
-        run(
-            insert_ignore_sql(
-                "schedule_attendance (schedule_id, patient_id, queue_no, status)",
-                "VALUES (%s, %s, %s, 'Scheduled')",
-            ),
-            (sid, c["id"], next_no),
-        )
-        existing_ids.add(c["id"])
-        next_no += 1
-        added += 1
+    added = len(enq["added"])
+    skipped_cap = len(enq["skipped_capacity"])
+    max_slots = enq["max_slots"]
 
-    if added and skipped_cap:
+    if added == 0 and skipped_cap > 0 and max_slots is not None:
+        flash(request, f"Queue is full (capacity limit of {max_slots} slots reached).", "error")
+    elif added and skipped_cap:
         flash(
             request,
             f"Added {added} verified patient(s) from {label} (stopped at capacity limit of {max_slots}; {skipped_cap} skipped).",
@@ -3765,13 +3736,9 @@ def schedule_queue_add_patient(request: Request, sid: int, patient_id: str = For
     u, resp = require_html_user(request)
     if resp:
         return resp
-    schedule = query("SELECT id, status, max_slots FROM schedules WHERE id = %s", (sid,), one=True) if _is_valid_id(sid) else None
-    if not schedule:
+    if not _is_valid_id(sid):
         flash(request, "Schedule not found.", "error")
         return RedirectResponse("/schedules", status_code=303)
-    if schedule["status"] != "Active":
-        flash(request, "Cannot add walk-in patients to a Cancelled schedule.", "error")
-        return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
     pid = safe_int(patient_id, 0)
     if not _is_valid_id(pid):
@@ -3787,39 +3754,19 @@ def schedule_queue_add_patient(request: Request, sid: int, patient_id: str = For
         flash(request, "Only Verified patients can be added to the check-up queue.", "error")
         return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
-    exists = query(
-        "SELECT id FROM schedule_attendance WHERE schedule_id = %s AND patient_id = %s",
-        (sid, pid),
-        one=True,
-    )
-    if exists:
-        flash(request, f"{patient['full_name']} is already in the queue for this schedule.", "error")
+    enq = atomic_enqueue_patients(sid, [pid])
+    if not enq["found"]:
+        flash(request, "Schedule not found.", "error")
+        return RedirectResponse("/schedules", status_code=303)
+    if not enq["active"]:
+        flash(request, "Cannot add walk-in patients to a Cancelled schedule.", "error")
         return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
-
-    if schedule.get("max_slots") is not None:
-        max_slots = int(schedule["max_slots"])
-        cur_cnt = int(
-            query(
-                "SELECT COUNT(*) AS n FROM schedule_attendance WHERE schedule_id = %s",
-                (sid,),
-                one=True,
-            )["n"]
-        )
-        if cur_cnt >= max_slots:
-            flash(request, f"Queue is full (capacity limit of {max_slots} slots reached).", "error")
-            return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
-
-    qno = _next_queue_no(sid)
-    rc = run(
-        insert_ignore_sql(
-            "schedule_attendance (schedule_id, patient_id, queue_no, status)",
-            "VALUES (%s, %s, %s, 'Scheduled')",
-        ),
-        (sid, pid, qno),
-    )
-    if rc == 0:
+    if enq["already_queued"]:
         flash(request, f"{patient['full_name']} is already in the queue for this schedule.", "error")
-    else:
+    elif enq["skipped_capacity"]:
+        flash(request, f"Queue is full (capacity limit of {enq['max_slots']} slots reached).", "error")
+    elif enq["added"]:
+        qno = enq["added"][0][1]
         flash(request, f"Added {patient['full_name']} to queue as #{qno:02d}.", "msg")
     return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
@@ -3953,6 +3900,13 @@ def schedule_queue_triage(
         return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
     if att["status"] == "Done":
         flash(request, "Check-up is already Done; amend the visit from the patient's profile instead.", "error")
+        return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
+    if att["status"] == "No-Show":
+        flash(
+            request,
+            "Cannot record triage vitals for a 'No-Show' patient. Please click Check In to reactivate them to 'Waiting' first.",
+            "error",
+        )
         return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
     bp_norm, bp_err = validate_bp(bp)
@@ -6019,6 +5973,64 @@ def api_get_schedule_queue(
 
 
 @app.post(
+    "/api/schedules/{schedule_id}/queue",
+    status_code=status.HTTP_201_CREATED,
+    tags=["Schedule Queue"],
+    summary="Atomically add a Verified patient to a schedule's check-up queue (enforces max_slots capacity)",
+)
+def api_add_schedule_queue_patient(
+    payload: QueueAddPatientRequest,
+    schedule_id: int = FastAPIPath(..., ge=1, le=MAX_DB_INT),
+    _current_user: Dict[str, Any] = Depends(require_api_user),
+):
+    patient = query(
+        "SELECT id, full_name, verification_status FROM patients WHERE id = %s",
+        (payload.patient_id,),
+        one=True,
+    )
+    if not patient:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
+    if patient["verification_status"] != "Verified":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only Verified patients can be added to the check-up queue.",
+        )
+
+    enq = atomic_enqueue_patients(schedule_id, [payload.patient_id])
+    if not enq["found"]:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Schedule not found.")
+    if not enq["active"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot add patients to a Cancelled schedule.",
+        )
+    if enq["already_queued"]:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"{patient['full_name']} is already in the queue for this schedule.",
+        )
+    if enq["skipped_capacity"]:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Queue is full (capacity limit of {enq['max_slots']} slots reached).",
+        )
+    qno = enq["added"][0][1]
+    att_row = query(
+        "SELECT id FROM schedule_attendance WHERE schedule_id = %s AND patient_id = %s",
+        (schedule_id, payload.patient_id),
+        one=True,
+    )
+    return {
+        "attendance_id": att_row["id"] if att_row else None,
+        "schedule_id": schedule_id,
+        "patient_id": payload.patient_id,
+        "full_name": patient["full_name"],
+        "queue_no": qno,
+        "status": "Scheduled",
+    }
+
+
+@app.post(
     "/api/schedules/{schedule_id}/queue/{patient_id}/triage",
     tags=["Schedule Queue"],
     summary="Record triage vital signs (BP, Temperature, Weight) for a queued patient",
@@ -6044,7 +6056,15 @@ def api_triage_schedule_patient(
     if not att:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient is not in this schedule's queue.")
     if att["status"] == "Done":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Check-up is already Done; amend the visit record instead.")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Check-up is already Done; amend the visit record from the patient's profile instead.",
+        )
+    if att["status"] == "No-Show":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot record triage vitals for a 'No-Show' patient. Please check the patient in to 'Waiting' first.",
+        )
 
     ts = now_str()
     next_status = "Waiting" if att["status"] in ("Scheduled", "Waiting") else att["status"]

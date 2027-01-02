@@ -1,6 +1,8 @@
 import os
 import re
 import sqlite3
+import sys
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -41,6 +43,7 @@ SQLITE_PATH = os.getenv("SQLITE_PATH", str(BASE_DIR / "bayog_health.db"))
 # Active backend resolved during init_db()
 DB_BACKEND: str = "sqlite"
 _INITIALIZED: bool = False
+_SQLITE_QUEUE_LOCK = threading.Lock()
 
 
 def _connect_mysql(with_db: bool = True):
@@ -200,6 +203,192 @@ def insert_ignore_sql(table_and_cols: str, values_clause: str) -> str:
     return f"{prefix} {table_and_cols} {values_clause}"
 
 
+def atomic_enqueue_patients(schedule_id: int, patient_ids: List[int]) -> Dict[str, Any]:
+    """
+    Atomically enforce schedule status, max_slots capacity, and UNIQUE (schedule_id, patient_id)
+    when adding one or more verified patients to a schedule's check-up queue.
+
+    - SQLite: process-level threading.Lock + explicit `BEGIN IMMEDIATE` transaction.
+    - MySQL: explicit transaction (`autocommit=False`) + `SELECT ... FOR UPDATE` row lock on `schedules`.
+
+    Returns dict with keys:
+      found (bool), active (bool), max_slots (Optional[int]),
+      added (List[Tuple[int, int]] of (patient_id, queue_no)),
+      already_queued (List[int]), skipped_capacity (List[int]).
+    """
+    unique_pids = list(dict.fromkeys(int(pid) for pid in patient_ids if int(pid) > 0))
+    result: Dict[str, Any] = {
+        "found": False,
+        "active": False,
+        "max_slots": None,
+        "added": [],
+        "already_queued": [],
+        "skipped_capacity": [],
+    }
+
+    if DB_BACKEND == "mysql":
+        conn = _connect_mysql(with_db=True)
+        try:
+            conn.autocommit(False)
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id, status, max_slots FROM schedules WHERE id = %s FOR UPDATE",
+                    (schedule_id,),
+                )
+                sched = cur.fetchone()
+                if not sched:
+                    conn.rollback()
+                    return result
+                result["found"] = True
+                result["max_slots"] = int(sched["max_slots"]) if sched.get("max_slots") is not None else None
+                if sched.get("status") != "Active":
+                    conn.rollback()
+                    return result
+                result["active"] = True
+
+                cur.execute(
+                    "SELECT patient_id FROM schedule_attendance WHERE schedule_id = %s",
+                    (schedule_id,),
+                )
+                existing_ids = {int(r["patient_id"]) for r in cur.fetchall()}
+                cur_cnt = len(existing_ids)
+
+                cur.execute(
+                    "SELECT COALESCE(MAX(queue_no), 0) AS mx FROM schedule_attendance WHERE schedule_id = %s",
+                    (schedule_id,),
+                )
+                mx_row = cur.fetchone()
+                next_no = int((mx_row or {}).get("mx") or 0) + 1
+                max_slots = result["max_slots"]
+
+                for pid in unique_pids:
+                    if pid in existing_ids:
+                        result["already_queued"].append(pid)
+                        continue
+                    if max_slots is not None and cur_cnt >= max_slots:
+                        result["skipped_capacity"].append(pid)
+                        continue
+                    cur.execute(
+                        "INSERT IGNORE INTO schedule_attendance (schedule_id, patient_id, queue_no, status) "
+                        "VALUES (%s, %s, %s, 'Scheduled')",
+                        (schedule_id, pid, next_no),
+                    )
+                    if cur.rowcount > 0:
+                        result["added"].append((pid, next_no))
+                        existing_ids.add(pid)
+                        cur_cnt += 1
+                        next_no += 1
+                    else:
+                        result["already_queued"].append(pid)
+            conn.commit()
+            return result
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    with _SQLITE_QUEUE_LOCK:
+        conn = sqlite3.connect(SQLITE_PATH, timeout=15.0, isolation_level=None, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA busy_timeout = 15000;")
+            conn.execute("PRAGMA foreign_keys = ON;")
+            conn.execute("BEGIN IMMEDIATE")
+
+            sched = conn.execute(
+                "SELECT id, status, max_slots FROM schedules WHERE id = ?",
+                (schedule_id,),
+            ).fetchone()
+            if not sched:
+                conn.execute("ROLLBACK")
+                return result
+            result["found"] = True
+            result["max_slots"] = int(sched["max_slots"]) if sched["max_slots"] is not None else None
+            if sched["status"] != "Active":
+                conn.execute("ROLLBACK")
+                return result
+            result["active"] = True
+
+            existing_ids = {
+                int(r["patient_id"])
+                for r in conn.execute(
+                    "SELECT patient_id FROM schedule_attendance WHERE schedule_id = ?",
+                    (schedule_id,),
+                ).fetchall()
+            }
+            cur_cnt = len(existing_ids)
+
+            mx_row = conn.execute(
+                "SELECT COALESCE(MAX(queue_no), 0) AS mx FROM schedule_attendance WHERE schedule_id = ?",
+                (schedule_id,),
+            ).fetchone()
+            next_no = int((mx_row["mx"] if mx_row else 0) or 0) + 1
+            max_slots = result["max_slots"]
+
+            for pid in unique_pids:
+                if pid in existing_ids:
+                    result["already_queued"].append(pid)
+                    continue
+                if max_slots is not None and cur_cnt >= max_slots:
+                    result["skipped_capacity"].append(pid)
+                    continue
+                cur = conn.execute(
+                    "INSERT OR IGNORE INTO schedule_attendance (schedule_id, patient_id, queue_no, status) "
+                    "VALUES (?, ?, ?, 'Scheduled')",
+                    (schedule_id, pid, next_no),
+                )
+                if cur.rowcount > 0:
+                    result["added"].append((pid, next_no))
+                    existing_ids.add(pid)
+                    cur_cnt += 1
+                    next_no += 1
+                else:
+                    result["already_queued"].append(pid)
+
+            conn.execute("COMMIT")
+            return result
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
+        finally:
+            conn.close()
+
+
+def _table_exists(conn, table: str) -> bool:
+    if DB_BACKEND == "mysql":
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*) AS n FROM INFORMATION_SCHEMA.TABLES "
+                "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s",
+                (DB_NAME, table),
+            )
+            row = cur.fetchone()
+            return bool(row and int(row.get("n") or 0) > 0)
+    row = conn.execute(
+        "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?",
+        (table,),
+    ).fetchone()
+    return bool(row and int(row["n"] or 0) > 0)
+
+
+def _index_exists(conn, table: str, index_name: str) -> bool:
+    if DB_BACKEND == "mysql":
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*) AS n FROM INFORMATION_SCHEMA.STATISTICS "
+                "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s AND INDEX_NAME = %s",
+                (DB_NAME, table, index_name),
+            )
+            row = cur.fetchone()
+            return bool(row and int(row.get("n") or 0) > 0)
+    rows = conn.execute(f"PRAGMA index_list({table})").fetchall()
+    return any(str(r["name"]).lower() == index_name.lower() for r in rows)
+
+
 def _existing_columns(conn, table: str) -> set:
     if DB_BACKEND == "mysql":
         with conn.cursor() as cur:
@@ -226,14 +415,20 @@ def _column_is_nullable_mysql(conn, table: str, column: str) -> bool:
 
 
 def _add_column_if_missing(conn, table: str, col_name: str, mysql_def: str, sqlite_def: str) -> None:
+    if not _table_exists(conn, table):
+        raise RuntimeError(f"Migration failed: expected table '{table}' does not exist.")
     cols = _existing_columns(conn, table)
     if col_name.lower() in cols:
         return
-    if DB_BACKEND == "mysql":
-        with conn.cursor() as cur:
-            cur.execute(f"ALTER TABLE `{table}` ADD COLUMN `{col_name}` {mysql_def}")
-    else:
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {sqlite_def}")
+    try:
+        if DB_BACKEND == "mysql":
+            with conn.cursor() as cur:
+                cur.execute(f"ALTER TABLE `{table}` ADD COLUMN `{col_name}` {mysql_def}")
+        else:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {sqlite_def}")
+    except Exception as exc:
+        print(f"[DB Migration Error] Failed adding column '{table}.{col_name}': {exc}", file=sys.stderr)
+        raise
 
 
 def _create_base_tables_mysql(conn) -> None:
@@ -687,45 +882,41 @@ def _run_migrations(conn) -> None:
                 row = cur.fetchone()
                 if row and str(row.get("DATA_TYPE") or "").lower() == "varchar":
                     cur.execute("ALTER TABLE `audit_logs` MODIFY COLUMN `details` TEXT DEFAULT NULL")
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[DB Migration Error] Failed widening audit_logs.details to TEXT: {exc}", file=sys.stderr)
+            raise
 
     # On existing MySQL DBs where notices.household_id was NOT NULL, allow NULL
     # so verified patients without a household_id can also receive notices while
     # keeping the existing household_id foreign key and rows intact.
-    if DB_BACKEND == "mysql" and not _column_is_nullable_mysql(conn, "notices", "household_id"):
+    if DB_BACKEND == "mysql" and _table_exists(conn, "notices") and not _column_is_nullable_mysql(conn, "notices", "household_id"):
         try:
             with conn.cursor() as cur:
                 cur.execute("ALTER TABLE `notices` MODIFY COLUMN `household_id` INT(11) DEFAULT NULL")
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[DB Migration Error] Failed making notices.household_id nullable: {exc}", file=sys.stderr)
+            raise
 
     # Ensure unique (schedule_id, patient_id) index exists on notices to prevent duplicate patient notices
-    if DB_BACKEND == "mysql":
+    if _table_exists(conn, "notices") and not _index_exists(conn, "notices", "uniq_notice_schedule_patient"):
         try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT COUNT(*) AS n FROM INFORMATION_SCHEMA.STATISTICS "
-                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'notices' "
-                    "AND INDEX_NAME = 'uniq_notice_schedule_patient'",
-                    (DB_NAME,),
-                )
-                row = cur.fetchone()
-                if not row or int(row.get("n") or 0) == 0:
+            if DB_BACKEND == "mysql":
+                with conn.cursor() as cur:
                     cur.execute(
                         "ALTER TABLE `notices` "
                         "ADD UNIQUE KEY `uniq_notice_schedule_patient` (`schedule_id`, `patient_id`)"
                     )
-        except Exception:
-            pass
-    else:
-        try:
-            conn.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS uniq_notice_schedule_patient "
-                "ON notices (schedule_id, patient_id)"
+            else:
+                conn.execute(
+                    "CREATE UNIQUE INDEX uniq_notice_schedule_patient "
+                    "ON notices (schedule_id, patient_id)"
+                )
+        except Exception as exc:
+            print(
+                f"[DB Migration Error] Failed creating unique index 'uniq_notice_schedule_patient': {exc}",
+                file=sys.stderr,
             )
-        except Exception:
-            pass
+            raise
 
 
 DEFAULT_ADMIN_PASSWORD_HASH = "$2y$12$AiQEugISqLVAH/vFuWp3N.gZm5zgkQdq07VTT8TjF87Q/I0/BtXBG"

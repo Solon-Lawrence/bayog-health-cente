@@ -843,6 +843,10 @@ class TriageVitalsRequest(BaseModel):
         return self
 
 
+class QueueAddPatientRequest(BaseModel):
+    patient_id: int = Field(..., ge=1, le=2147483647, description="Verified patient ID to enqueue")
+
+
 class NoticeEmailRequest(BaseModel):
     notice_ids: List[int] = Field(
         ..., min_length=1, max_length=500, description="List of notice IDs to queue for email delivery"
