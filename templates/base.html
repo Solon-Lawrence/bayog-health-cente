@@ -48,6 +48,13 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit" class="logout-btn" data-loading-text="Logging out…">Logout</button>
       </form>
+      <div class="sidebar-footer" aria-label="Database connection mode">
+        <span class="db-mode-badge {{ 'is-mysql' if db_backend == 'mysql' else 'is-sqlite' }}"
+              title="Active database engine">
+          <span class="db-mode-dot"></span>
+          DB: {{ 'MySQL' if db_backend == 'mysql' else 'SQLite Fallback' }}
+        </span>
+      </div>
     </nav>
   </aside>
 
@@ -60,7 +67,7 @@
       </div>
       <div>
         {{ today_text }} &nbsp;|&nbsp; <strong>{{ session.get('full_name', '') }}</strong>
-        <span class="badge {{ 'badge-purple' if user_role == 'Admin' else ('badge-green' if user_role == 'Nurse' else 'badge-blue') }}" style="margin-left:4px;">{{ user_role or 'BHW' }}</span>
+        <span class="badge {{ 'badge-purple' if user_role == 'Admin' else ('badge-green' if user_role in ('Doctor', 'Nurse') else 'badge-blue') }}" style="margin-left:4px;">{{ user_role or 'BHW' }}</span>
       </div>
     </div>
 

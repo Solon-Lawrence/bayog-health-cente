@@ -31,6 +31,61 @@ DISPOSITIONS = (
 VERIFICATION_STATUSES = ("Pending", "Verified", "Rejected")
 ATTENDANCE_STATUSES = ("Scheduled", "Waiting", "Done", "No-Show")
 
+NKA_VALUES = {
+    "none",
+    "nka",
+    "nkda",
+    "no known allergies",
+    "no known allergy",
+    "no allergies",
+    "no allergy",
+    "wala",
+    "n/a",
+    "na",
+}
+
+_GARBAGE_ALLERGY_TOKENS = {
+    "lol",
+    "lmao",
+    "haha",
+    "hehe",
+    "idk",
+    "dunno",
+    "asdf",
+    "qwerty",
+    "joke",
+    "blah",
+    "none?",
+    "n/a?",
+}
+
+
+def validate_allergies(value: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    """
+    Validate optional allergy text.
+    - Blank / None -> (None, None) (Unknown / not yet documented)
+    - Recognized NKA tokens ('None', 'NKA', 'NKDA', 'No known allergies', etc.) -> valid
+    - Documented allergies -> must be 2-255 chars, >= 2 letters, not single-letter spam or joke text.
+    """
+    if value is None:
+        return None, None
+    s = re.sub(r"\s+", " ", str(value).replace("\x00", "")).strip()
+    if not s:
+        return None, None
+    if len(s) > 255:
+        return None, "Allergies must be 255 characters or fewer."
+    norm_l = re.sub(r"[\s.]+", " ", s.lower()).strip()
+    if norm_l in NKA_VALUES:
+        return s, None
+    letters = [ch.lower() for ch in s if ch.isalpha()]
+    if len(s) < 2 or len(letters) < 2:
+        return None, "Allergies must contain a real allergy name (at least 2 letters), 'None' for NKA, or be left blank if unknown."
+    if len(set(letters)) == 1 and len(letters) >= 2:
+        return None, "Please enter a valid allergy description (or 'None' for NKA, or leave blank if unknown)."
+    if norm_l in _GARBAGE_ALLERGY_TOKENS or re.search(r"[<>{}|\\^~`]", s):
+        return None, "Please enter a valid clinical allergy name (or 'None' for NKA, or leave blank if unknown)."
+    return s, None
+
 
 def calc_age_years(birthdate: date, ref: Optional[date] = None) -> int:
     today = ref or date.today()
@@ -185,7 +240,9 @@ def evaluate_vital_review_flags(
     bp: Optional[str] = None, temperature: Optional[str] = None
 ) -> List[Dict[str, str]]:
     """
-    Non-diagnostic clinical review alerts for documented vital signs.
+    Two-tier non-diagnostic clinical review alerts for documented vital signs:
+      - Tier 2 ('urgent'): Urgent Clinical Review (BP >= 180/120 or < 80/50; Temp >= 39.0°C or < 35.0°C)
+      - Tier 1 ('attention'): Attention Required (BP >= 140/90 or < 90/60; Temp >= 38.0°C or < 35.5°C)
     Never auto-diagnoses or auto-prescribes, and never flags missing readings as 'Normal'.
     """
     flags: List[Dict[str, str]] = []
@@ -193,10 +250,31 @@ def evaluate_vital_review_flags(
     bp_norm, bp_err = validate_bp(bp)
     if bp_norm and not bp_err:
         sys_v, dia_v = (int(x) for x in bp_norm.split("/"))
-        if sys_v >= 140 or dia_v >= 90:
+        if sys_v >= 180 or dia_v >= 120:
             flags.append(
                 {
                     "type": "bp",
+                    "tier": "urgent",
+                    "level": "urgent",
+                    "label": "Urgent Clinical Review: Severely Elevated BP",
+                    "note": "Requires Immediate Healthcare Worker Review (Urgent)",
+                }
+            )
+        elif sys_v < 80 or dia_v < 50:
+            flags.append(
+                {
+                    "type": "bp",
+                    "tier": "urgent",
+                    "level": "urgent",
+                    "label": "Urgent Clinical Review: Severely Low BP",
+                    "note": "Requires Immediate Healthcare Worker Review (Urgent)",
+                }
+            )
+        elif sys_v >= 140 or dia_v >= 90:
+            flags.append(
+                {
+                    "type": "bp",
+                    "tier": "attention",
                     "level": "danger",
                     "label": "Attention Required: Review BP (Elevated)",
                     "note": "Requires Healthcare Worker Review",
@@ -206,6 +284,7 @@ def evaluate_vital_review_flags(
             flags.append(
                 {
                     "type": "bp",
+                    "tier": "attention",
                     "level": "warning",
                     "label": "Attention Required: Review BP (Low)",
                     "note": "Requires Healthcare Worker Review",
@@ -215,10 +294,31 @@ def evaluate_vital_review_flags(
     temp_norm, temp_err = validate_temperature(temperature)
     if temp_norm and not temp_err:
         t_val = float(temp_norm)
-        if t_val >= 38.0:
+        if t_val >= 39.0:
             flags.append(
                 {
                     "type": "temp",
+                    "tier": "urgent",
+                    "level": "urgent",
+                    "label": "Urgent Clinical Review: High Fever",
+                    "note": "Requires Immediate Healthcare Worker Review (Urgent)",
+                }
+            )
+        elif t_val < 35.0:
+            flags.append(
+                {
+                    "type": "temp",
+                    "tier": "urgent",
+                    "level": "urgent",
+                    "label": "Urgent Clinical Review: Severe Hypothermia",
+                    "note": "Requires Immediate Healthcare Worker Review (Urgent)",
+                }
+            )
+        elif t_val >= 38.0:
+            flags.append(
+                {
+                    "type": "temp",
+                    "tier": "attention",
                     "level": "danger",
                     "label": "Attention Required: Review Temp (Fever)",
                     "note": "Requires Healthcare Worker Review",
@@ -228,6 +328,7 @@ def evaluate_vital_review_flags(
             flags.append(
                 {
                     "type": "temp",
+                    "tier": "attention",
                     "level": "warning",
                     "label": "Attention Required: Review Temp (Low)",
                     "note": "Requires Healthcare Worker Review",
@@ -235,6 +336,10 @@ def evaluate_vital_review_flags(
             )
 
     return flags
+
+
+def has_urgent_vital_flags(bp: Optional[str] = None, temperature: Optional[str] = None) -> bool:
+    return any(f.get("tier") == "urgent" for f in evaluate_vital_review_flags(bp, temperature))
 
 
 def normalize_purok_address(raw: str) -> str:
@@ -305,6 +410,14 @@ class PublicResidentRegisterRequest(BaseModel):
         s = str(v).replace("\x00", "").strip()
         return s if s else None
 
+    @field_validator("allergies")
+    @classmethod
+    def check_public_allergies(cls, v: Optional[str]) -> Optional[str]:
+        norm, err = validate_allergies(v)
+        if err:
+            raise ValueError(err)
+        return norm
+
     @model_validator(mode="after")
     def validate_contact_email_and_consent(self) -> "PublicResidentRegisterRequest":
         if not self.consent:
@@ -374,6 +487,14 @@ class PatientCreateRequest(BaseModel):
             return None
         s = str(v).replace("\x00", "").strip()
         return s if s else None
+
+    @field_validator("allergies")
+    @classmethod
+    def check_patient_allergies(cls, v: Optional[str]) -> Optional[str]:
+        norm, err = validate_allergies(v)
+        if err:
+            raise ValueError(err)
+        return norm
 
     @model_validator(mode="after")
     def validate_clinical_rules(self) -> "PatientCreateRequest":
@@ -468,7 +589,11 @@ class CompleteCheckupRequest(BaseModel):
     )
     disposition: Literal[
         "Treated & Discharged", "For Follow-Up", "Referred to Hospital/RHU"
-    ] = Field(default="Treated & Discharged", description="Patient disposition")
+    ] = Field(..., description="Explicit patient disposition (required — never silently defaulted)")
+    confirm_urgent_discharge: bool = Field(
+        default=False,
+        description="Must be true to confirm 'Treated & Discharged' when an Urgent vital alert is present",
+    )
     referral_details: Optional[str] = Field(
         default=None, max_length=255, description="Optional referral destination and reason (e.g. Bayog RHU / Hospital)"
     )
@@ -618,6 +743,58 @@ class VisitCreateRequest(BaseModel):
     def validate_followup_after_visit(self) -> "VisitCreateRequest":
         if self.follow_up_date is not None and self.follow_up_date < self.visit_date:
             raise ValueError("Follow-up date cannot be earlier than the visit date.")
+        return self
+
+
+class PatientUpdateRequest(PatientCreateRequest):
+    """Clinical patient profile update schema."""
+
+
+class VisitUpdateRequest(VisitCreateRequest):
+    """Clinical visit amendment schema."""
+
+
+class TriageVitalsRequest(BaseModel):
+    bp: Optional[str] = Field(default=None, max_length=20, description="Blood pressure in SYS/DIA format (e.g. 120/80)")
+    temperature: Optional[str] = Field(default=None, max_length=20, description="Temperature in °C (30.0–45.0)")
+    weight_kg: Optional[str] = Field(default=None, max_length=20, description="Weight in kg (0.5–300.0)")
+
+    @field_validator("bp", "temperature", "weight_kg", mode="before")
+    @classmethod
+    def strip_opt(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        s = str(v).replace("\x00", "").strip()
+        return s if s else None
+
+    @field_validator("bp")
+    @classmethod
+    def check_bp(cls, v: Optional[str]) -> Optional[str]:
+        norm, err = validate_bp(v)
+        if err:
+            raise ValueError(err)
+        return norm
+
+    @field_validator("temperature")
+    @classmethod
+    def check_temp(cls, v: Optional[str]) -> Optional[str]:
+        norm, err = validate_temperature(v)
+        if err:
+            raise ValueError(err)
+        return norm
+
+    @field_validator("weight_kg")
+    @classmethod
+    def check_weight(cls, v: Optional[str]) -> Optional[str]:
+        norm, err = validate_weight_kg(v)
+        if err:
+            raise ValueError(err)
+        return norm
+
+    @model_validator(mode="after")
+    def require_at_least_one_vital(self) -> "TriageVitalsRequest":
+        if not (self.bp or self.temperature or self.weight_kg):
+            raise ValueError("Please provide at least one triage vital sign (BP, Temperature, or Weight).")
         return self
 
 

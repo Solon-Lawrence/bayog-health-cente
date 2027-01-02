@@ -135,7 +135,7 @@
                 {% elif pa_state == 'nka' %}
                   <span class="allergy-tag-nka" title="Documented No Known Allergies">✓ NKA</span>
                 {% else %}
-                  <span class="allergy-tag-unknown" title="Allergies not yet documented">⚠ Allergies: Unknown</span>
+                  <span class="allergy-tag-unknown" title="Allergies not yet documented">Allergies: Unknown</span>
                 {% endif %}
                 {% if status_filter == 'Pending' and r.preferred_service %}
                   <span class="badge badge-blue" title="Auto-queued on approval">Requested: {{ r.preferred_service }}</span>

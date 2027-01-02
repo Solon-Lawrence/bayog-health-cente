@@ -24,7 +24,7 @@ Built for **IT 373 – Web Systems and Technology 2** to replace manual paper lo
 
 ### 3. Health Service Scheduling & Check-Up Queue
 * **Schedule Management:** Create, update, and cancel health services with attending doctor, service type, date, time, and venue.
-* **Check-Up Queue (`Scheduled` → `Waiting` → `Done`):** Load verified patients by Purok, check them in, and complete visits through a **Clinical Check-Up Modal** (BP, Temperature, Weight, Diagnosis, Treatment/Medicine, Disposition, and Follow-Up Date).
+* **Check-Up Queue (`Scheduled` → `Waiting` → `Done`):** Load verified patients by Purok, check them in with **Priority Lane sorting**, record front-desk **Triage Vitals** (prefilled into the clinical modal), and complete visits through a **Clinical Check-Up Modal** (BP, Temperature, Weight, two-tier Urgent/Attention alerts, Diagnosis, Treatment/Medicine, explicit Disposition, and Follow-Up Date).
 * **Auto-Logged Visits & Print Slip:** Marking a patient **Done** automatically records the visit in their medical history, updates dashboard metrics, and generates a printable Barangay Bayog Check-Up Slip.
 
 ### 4. Household & Resident Notices

@@ -76,10 +76,10 @@
       </span>
     </div>
   {% else %}
-    <div class="allergy-banner-unknown" role="alert">
-      <strong>⚠ ALLERGIES: UNKNOWN (NOT YET DOCUMENTED)</strong>
-      <span style="display:block; font-size:13px; margin-top:3px;">
-        No allergy history has been recorded yet—this does <strong>not</strong> mean "No Known Allergies." Confirm with the patient and update their profile below (enter specific allergies or type <code>None</code> for NKA).
+    <div class="allergy-banner-muted" role="status">
+      <strong>ALLERGIES: UNKNOWN (NOT YET DOCUMENTED)</strong>
+      <span style="display:block; font-size:12.8px; margin-top:2px;">
+        No allergy history recorded yet. Confirm with the patient and update their profile below (enter specific allergies or type <code>None</code> for NKA).
       </span>
     </div>
   {% endif %}
@@ -115,7 +115,7 @@
           {% elif a_state == 'nka' %}
             <span class="allergy-tag-nka">✓ No Known Allergies (NKA)</span>
           {% else %}
-            <span class="allergy-tag-unknown">⚠ Unknown (Not Yet Documented)</span>
+            <span class="allergy-tag-unknown">Allergies: Unknown</span>
           {% endif %}
         </p>
         {% if patient.rejection_reason %}
@@ -126,10 +126,29 @@
 
         <details class="no-print" style="margin-top:16px; border-top:1px solid #e3ece9; padding-top:12px;">
           <summary style="cursor:pointer; font-size:13.5px; font-weight:700; color:#1b7a65;">
-            Edit {{ 'Clinical Profile (Allergies, Priority, Household, Contact)' if is_clinical_user else 'Contact & Household Info' }}
+            Edit {{ 'Patient Details & Clinical Profile' if is_clinical_user else 'Contact & Household Info' }}
           </summary>
           <form method="POST" action="/patients/{{ patient.id }}/update" style="margin-top:12px;">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            {% if is_clinical_user %}
+              <label for="u_full_name">Full Name (Last, First M.I.)</label>
+              <input type="text" id="u_full_name" name="full_name" value="{{ patient.full_name }}" minlength="2" maxlength="100" required>
+
+              <div class="grid-2">
+                <div>
+                  <label for="u_birthdate">Birthdate</label>
+                  <input type="date" id="u_birthdate" name="birthdate" value="{{ patient.birthdate }}" min="1900-01-01" max="{{ today_iso }}" required>
+                </div>
+                <div>
+                  <label for="u_sex">Sex</label>
+                  <select id="u_sex" name="sex" required>
+                    <option value="Male" {{ 'selected' if patient.sex == 'Male' }}>Male</option>
+                    <option value="Female" {{ 'selected' if patient.sex == 'Female' }}>Female</option>
+                  </select>
+                </div>
+              </div>
+            {% endif %}
+
             <label for="u_purok">Purok (Brgy. Bayog)</label>
             <select id="u_purok" name="purok">
               {% if patient.address not in purok_options %}
@@ -182,7 +201,7 @@
         <h3>Record Walk-In Clinical Visit</h3>
         {% if not is_clinical_user %}
           <div style="background:#eef6f4; color:#24443b; border-left:4px solid #1b7a65; padding:12px 14px; border-radius:8px; font-size:13.5px;">
-            <strong>Clinical Provider Only:</strong> Recording vital signs, diagnoses, and treatments requires a <strong>Nurse</strong> or <strong>Admin</strong> account.
+            <strong>Clinical Provider Only:</strong> Recording vital signs, diagnoses, and treatments requires a <strong>Doctor</strong>, <strong>Nurse</strong>, or <strong>Admin</strong> account.
           </div>
         {% elif patient.verification_status != 'Verified' %}
           <div style="background:#fff3cd; color:#7a5600; border-left:4px solid #d99b1e; padding:12px 14px; border-radius:8px; font-size:13.5px;">
@@ -265,6 +284,7 @@
               <th>Vitals</th>
               <th>Diagnosis &amp; Treatment</th>
               <th>Disposition &amp; Follow-Up</th>
+              {% if is_clinical_user %}<th class="no-print">Action</th>{% endif %}
             </tr>
           </thead>
           <tbody>
@@ -283,7 +303,7 @@
                 {% set v_flags = v|vital_flags %}
                 {% for vf_item in v_flags %}
                   <div style="margin-top:4px; white-space:normal;">
-                    <span class="badge {{ 'badge-red' if vf_item.level == 'danger' else 'badge-amber' }}" title="{{ vf_item.note }}">
+                    <span class="badge {{ 'badge-urgent' if vf_item.tier == 'urgent' else ('badge-red' if vf_item.level == 'danger' else 'badge-amber') }}" title="{{ vf_item.note }}">
                       ⚠ {{ vf_item.label }}
                     </span>
                     <div style="font-size:11px; color:#7c1922; font-weight:600; margin-top:2px;">{{ vf_item.note }}</div>
@@ -307,44 +327,232 @@
                   <div style="margin-top:5px; color:#1b7a65;"><strong>Follow-Up:</strong> {{ v.follow_up_date }}</div>
                 {% endif %}
               </td>
+              {% if is_clinical_user %}
+              <td class="no-print" style="white-space:nowrap;">
+                <button type="button" class="btn-xs btn-outline"
+                        data-vid="{{ v.id }}"
+                        data-vdate="{{ v.visit_date }}"
+                        data-provider="{{ v.attending_provider or '' }}"
+                        data-reason="{{ v.reason }}"
+                        data-bp="{{ v.bp or '' }}"
+                        data-temp="{{ v.temperature or '' }}"
+                        data-weight="{{ v.weight_kg or '' }}"
+                        data-diagnosis="{{ v.diagnosis or '' }}"
+                        data-treatment="{{ v.treatment or '' }}"
+                        data-disposition="{{ v.disposition or 'Treated & Discharged' }}"
+                        data-referral="{{ v.referral_details or '' }}"
+                        data-followup="{{ v.follow_up_date or '' }}"
+                        onclick="openAmendVisitModal(this)">
+                  Amend
+                </button>
+              </td>
+              {% endif %}
             </tr>
           {% else %}
-            <tr><td colspan="5" style="text-align:center; color:#52615d; padding:20px;">No clinical visits recorded yet.</td></tr>
+            <tr><td colspan="{{ 6 if is_clinical_user else 5 }}" style="text-align:center; color:#52615d; padding:20px;">No clinical visits recorded yet.</td></tr>
           {% endfor %}
           </tbody>
         </table>
       </div>
     </div>
   </div>
+
+  {% if is_clinical_user %}
+  <!-- Amend Saved Clinical Visit Modal -->
+  <div id="amendVisitModal" class="modal-backdrop">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Amend Clinical Visit Record</h3>
+        <button type="button" class="modal-close" onclick="closeAmendVisitModal()">×</button>
+      </div>
+      <p style="margin:0 0 10px; font-size:12.5px; color:#52615d;">
+        Amendments update this visit record and create an official audit log entry.
+      </p>
+      <div id="amendVisitError" class="error" style="display:none; padding:9px 12px; margin-bottom:12px;"></div>
+      <form id="amendVisitForm" method="POST" action="">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="grid-2">
+          <div>
+            <label for="av_date">Visit Date</label>
+            <input type="date" id="av_date" name="visit_date" min="{{ patient.birthdate }}" max="{{ today_iso }}" required>
+          </div>
+          <div>
+            <label for="av_provider">Attending Provider</label>
+            <input type="text" id="av_provider" name="attending_provider" maxlength="100" placeholder="e.g. Dr. Ramon Santos">
+          </div>
+        </div>
+
+        <label for="av_reason">Reason / Chief Complaint / Service</label>
+        <input type="text" id="av_reason" name="reason" minlength="2" maxlength="255" required>
+
+        <div class="grid-3">
+          <div>
+            <label for="av_bp">BP (SYS/DIA)</label>
+            <input type="text" id="av_bp" name="bp" maxlength="7" placeholder="120/80" oninput="renderTwoTierVitalAlert('av_bp', 'av_temp', 'amendVitalAlert')">
+          </div>
+          <div>
+            <label for="av_temp">Temp (°C)</label>
+            <input type="number" id="av_temp" name="temperature" step="0.1" min="30.0" max="45.0" placeholder="36.8" oninput="renderTwoTierVitalAlert('av_bp', 'av_temp', 'amendVitalAlert')">
+          </div>
+          <div>
+            <label for="av_weight">Weight (kg)</label>
+            <input type="number" id="av_weight" name="weight_kg" step="0.1" min="0.5" max="300.0" placeholder="60.0">
+          </div>
+        </div>
+        <div id="amendVitalAlert" class="allergy-banner-unknown" role="alert" style="display:none; padding:9px 12px; margin-bottom:12px; font-size:13px;"></div>
+
+        <label for="av_diagnosis">Findings / Diagnosis</label>
+        <textarea id="av_diagnosis" name="diagnosis" rows="2" maxlength="2000"></textarea>
+
+        <label for="av_treatment">Treatment / Medicine / Vaccine</label>
+        <textarea id="av_treatment" name="treatment" rows="2" maxlength="2000"></textarea>
+
+        <div class="grid-2">
+          <div>
+            <label for="av_disposition">Disposition</label>
+            <select id="av_disposition" name="disposition" required>
+              {% for d in dispositions %}
+                <option value="{{ d }}">{{ d }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label for="av_followup">Follow-Up Date (Optional)</label>
+            <input type="date" id="av_followup" name="follow_up_date">
+          </div>
+        </div>
+
+        <label for="av_referral">Referral Destination / Reason (Optional)</label>
+        <input type="text" id="av_referral" name="referral_details" maxlength="255">
+
+        <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:6px;">
+          <button type="button" class="btn-gray" onclick="closeAmendVisitModal()">Cancel</button>
+          <button type="submit" data-loading-text="Saving Amendment…">Save Visit Amendment</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
 {% endif %}
 
 <script>
-  function updateWalkinVitalFlags() {
-    var box = document.getElementById("walkinVitalAlert");
-    if (!box) return;
-    var bpVal = (document.getElementById("bp").value || "").trim();
-    var tempVal = (document.getElementById("temperature").value || "").trim();
+  function renderTwoTierVitalAlert(bpId, tempId, boxId) {
+    var box = document.getElementById(boxId);
+    var bpEl = document.getElementById(bpId);
+    var tempEl = document.getElementById(tempId);
+    if (!box || !bpEl || !tempEl) return;
+    var bpVal = (bpEl.value || "").trim();
+    var tempVal = (tempEl.value || "").trim();
     var notes = [];
+    var hasUrgent = false;
     var m = bpVal.match(/^(\d{2,3})\s*\/\s*(\d{2,3})$/);
     if (m) {
       var sys = parseInt(m[1], 10), dia = parseInt(m[2], 10);
       if (sys >= 50 && sys <= 260 && dia >= 30 && dia <= 160 && sys > dia) {
-        if (sys >= 140 || dia >= 90) notes.push("⚠ Attention Required: Review BP (Elevated: " + sys + "/" + dia + ")");
-        else if (sys < 90 || dia < 60) notes.push("⚠ Attention Required: Review BP (Low: " + sys + "/" + dia + ")");
+        if (sys >= 180 || dia >= 120) {
+          hasUrgent = true;
+          notes.push("🚨 URGENT CLINICAL REVIEW: Severely Elevated BP (" + sys + "/" + dia + ")");
+        } else if (sys < 80 || dia < 50) {
+          hasUrgent = true;
+          notes.push("🚨 URGENT CLINICAL REVIEW: Severely Low BP (" + sys + "/" + dia + ")");
+        } else if (sys >= 140 || dia >= 90) {
+          notes.push("⚠ Attention Required: Review BP (Elevated: " + sys + "/" + dia + ")");
+        } else if (sys < 90 || dia < 60) {
+          notes.push("⚠ Attention Required: Review BP (Low: " + sys + "/" + dia + ")");
+        }
       }
     }
     var t = parseFloat(tempVal);
     if (!isNaN(t) && t >= 30.0 && t <= 45.0) {
-      if (t >= 38.0) notes.push("⚠ Attention Required: Review Temp (Fever: " + t.toFixed(1) + " °C)");
-      else if (t < 35.5) notes.push("⚠ Attention Required: Review Temp (Low: " + t.toFixed(1) + " °C)");
+      if (t >= 39.0) {
+        hasUrgent = true;
+        notes.push("🚨 URGENT CLINICAL REVIEW: High Fever (" + t.toFixed(1) + " °C)");
+      } else if (t < 35.0) {
+        hasUrgent = true;
+        notes.push("🚨 URGENT CLINICAL REVIEW: Severe Hypothermia (" + t.toFixed(1) + " °C)");
+      } else if (t >= 38.0) {
+        notes.push("⚠ Attention Required: Review Temp (Fever: " + t.toFixed(1) + " °C)");
+      } else if (t < 35.5) {
+        notes.push("⚠ Attention Required: Review Temp (Low: " + t.toFixed(1) + " °C)");
+      }
     }
     if (notes.length > 0) {
-      box.innerHTML = notes.join("<br>") + "<div style='font-size:12px; margin-top:3px; font-weight:600;'>Requires Healthcare Worker Review (non-diagnostic alert).</div>";
+      box.className = hasUrgent ? "vital-banner-urgent" : "allergy-banner-unknown";
+      box.innerHTML = notes.join("<br>") + "<div style='font-size:12px; margin-top:3px; font-weight:600;'>" +
+        (hasUrgent ? "Requires Immediate Healthcare Worker Review (non-diagnostic alert)." : "Requires Healthcare Worker Review (non-diagnostic alert).") + "</div>";
       box.style.display = "block";
     } else {
       box.style.display = "none";
       box.textContent = "";
     }
   }
+
+  function updateWalkinVitalFlags() {
+    renderTwoTierVitalAlert("bp", "temperature", "walkinVitalAlert");
+  }
+
+  function openAmendVisitModal(btn) {
+    var vid = btn.getAttribute("data-vid");
+    var form = document.getElementById("amendVisitForm");
+    if (!form) return;
+    form.dataset.submitting = "";
+    form.querySelectorAll('button[type="submit"]').forEach(function (b) { b.disabled = false; b.classList.remove("is-loading"); });
+    form.action = "/patients/{{ patient.id if patient else 0 }}/visits/" + vid + "/edit";
+    document.getElementById("amendVisitError").style.display = "none";
+    document.getElementById("av_date").value = btn.getAttribute("data-vdate") || "";
+    document.getElementById("av_provider").value = btn.getAttribute("data-provider") || "";
+    document.getElementById("av_reason").value = btn.getAttribute("data-reason") || "";
+    document.getElementById("av_bp").value = btn.getAttribute("data-bp") || "";
+    document.getElementById("av_temp").value = btn.getAttribute("data-temp") || "";
+    document.getElementById("av_weight").value = btn.getAttribute("data-weight") || "";
+    document.getElementById("av_diagnosis").value = btn.getAttribute("data-diagnosis") || "";
+    document.getElementById("av_treatment").value = btn.getAttribute("data-treatment") || "";
+    document.getElementById("av_disposition").value = btn.getAttribute("data-disposition") || "Treated & Discharged";
+    document.getElementById("av_referral").value = btn.getAttribute("data-referral") || "";
+    document.getElementById("av_followup").value = btn.getAttribute("data-followup") || "";
+    renderTwoTierVitalAlert("av_bp", "av_temp", "amendVitalAlert");
+    document.getElementById("amendVisitModal").classList.add("open");
+  }
+
+  function closeAmendVisitModal() {
+    var m = document.getElementById("amendVisitModal");
+    if (m) m.classList.remove("open");
+  }
+
+  (function () {
+    var af = document.getElementById("amendVisitForm");
+    if (!af) return;
+    af.addEventListener("submit", function (e) {
+      var errBox = document.getElementById("amendVisitError");
+      var bpVal = (document.getElementById("av_bp").value || "").trim();
+      var tempVal = (document.getElementById("av_temp").value || "").trim();
+      var wtVal = (document.getElementById("av_weight").value || "").trim();
+      var err = "";
+      if (bpVal) {
+        var m = bpVal.match(/^(\d{2,3})\s*\/\s*(\d{2,3})$/);
+        if (!m) err = "Blood pressure must be in SYS/DIA format (e.g. 120/80).";
+        else {
+          var s = parseInt(m[1], 10), d = parseInt(m[2], 10);
+          if (s < 50 || s > 260) err = "Systolic BP must be between 50 and 260 mmHg.";
+          else if (d < 30 || d > 160) err = "Diastolic BP must be between 30 and 160 mmHg.";
+          else if (s <= d) err = "Systolic BP must be greater than diastolic BP.";
+        }
+      }
+      if (!err && tempVal) {
+        var t = parseFloat(tempVal);
+        if (isNaN(t) || t < 30.0 || t > 45.0) err = "Temperature must be between 30.0 and 45.0 °C.";
+      }
+      if (!err && wtVal) {
+        var w = parseFloat(wtVal);
+        if (isNaN(w) || w < 0.5 || w > 300.0) err = "Weight must be between 0.5 and 300.0 kg.";
+      }
+      if (err) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        errBox.textContent = err;
+        errBox.style.display = "block";
+      }
+    });
+  })();
 </script>
 {% endblock %}

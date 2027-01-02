@@ -31,9 +31,9 @@ CREATE TABLE `households` (
 --
 
 INSERT INTO `households` (`id`, `household_no`, `head_name`, `address`) VALUES
-(1, 'H-001', 'Dela Cruz Juan', 'Purok 1, Brgy. Bayog'),
-(2, 'H-002', 'Santos Maria', 'Purok 2, Brgy. Bayog'),
-(3, 'H-003', 'Reyes Pedro', 'Purok 3, Brgy. Bayog');
+(1, 'H-001', 'Dela Cruz, Juan', 'Purok 1, Brgy. Bayog'),
+(2, 'H-002', 'Santos, Maria', 'Purok 2, Brgy. Bayog'),
+(3, 'H-003', 'Reyes, Pedro', 'Purok 3, Brgy. Bayog');
 
 -- --------------------------------------------------------
 
@@ -89,10 +89,10 @@ CREATE TABLE `patients` (
 --
 
 INSERT INTO `patients` (`id`, `household_id`, `full_name`, `birthdate`, `sex`, `contact`, `address`, `email`, `verification_status`, `priority_group`, `allergies`, `rejection_reason`, `preferred_schedule_id`) VALUES
-(1, NULL, 'Sabenorio, Fred Ryan Mabale', '2005-07-23', 'Male', '09999999999', 'Purok 6, Brgy. Bayog', NULL, 'Verified', 'General', NULL, NULL, NULL),
-(2, NULL, 'Cogay, Angel Lazaro', '2004-11-09', 'Female', '09999999998', 'Purok 3, Brgy. Bayog', NULL, 'Verified', 'General', NULL, NULL, NULL),
-(3, NULL, 'Solon, Lawrence', '2005-05-12', 'Male', '09999999997', 'Purok 8, Brgy. Bayog', NULL, 'Verified', 'General', NULL, NULL, NULL),
-(4, NULL, 'Juan Dela Cruz', '1998-02-23', 'Male', '09999999912', 'Purok 7, Brgy. Bayog', NULL, 'Verified', 'General', NULL, NULL, NULL);
+(1, 1, 'Dela Cruz, Juan', '1990-04-15', 'Male', '09171234501', 'Purok 1, Brgy. Bayog', 'juan.delacruz@example.com', 'Verified', 'General', NULL, NULL, NULL),
+(2, 2, 'Santos, Maria', '1994-08-22', 'Female', '09171234502', 'Purok 2, Brgy. Bayog', 'maria.santos@example.com', 'Verified', 'General', NULL, NULL, NULL),
+(3, 3, 'Reyes, Pedro', '1958-11-09', 'Male', '09171234503', 'Purok 3, Brgy. Bayog', 'pedro.reyes@example.com', 'Verified', 'Senior Citizen', NULL, NULL, NULL),
+(4, NULL, 'Garcia, Elena', '1999-02-18', 'Female', '09171234504', 'Purok 4, Brgy. Bayog', 'elena.garcia@example.com', 'Verified', 'General', NULL, NULL, NULL);
 
 -- --------------------------------------------------------
 
@@ -116,7 +116,7 @@ CREATE TABLE `schedules` (
 --
 
 INSERT INTO `schedules` (`id`, `service`, `doctor`, `sched_date`, `sched_time`, `place`, `status`, `max_slots`) VALUES
-(1, 'Free Dental Cleaning', 'Dr. Yabo', '2027-01-22', '13:00:00', 'Barangay Bayog Health Center', 'Active', NULL);
+(1, 'Free Dental Cleaning', 'Dr. Ramon Santos', CURDATE(), '13:00:00', 'Barangay Bayog Health Center', 'Active', NULL);
 
 -- --------------------------------------------------------
 
@@ -133,7 +133,12 @@ CREATE TABLE `schedule_attendance` (
   `checked_in_at` datetime DEFAULT NULL,
   `completed_at` datetime DEFAULT NULL,
   `completed_by` varchar(100) DEFAULT NULL,
-  `visit_id` int(11) DEFAULT NULL
+  `visit_id` int(11) DEFAULT NULL,
+  `triage_bp` varchar(20) DEFAULT NULL,
+  `triage_temperature` varchar(20) DEFAULT NULL,
+  `triage_weight_kg` varchar(20) DEFAULT NULL,
+  `triage_recorded_by` varchar(100) DEFAULT NULL,
+  `triage_recorded_at` datetime DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- --------------------------------------------------------
@@ -174,7 +179,7 @@ CREATE TABLE `users` (
 --
 
 INSERT INTO `users` (`id`, `username`, `password`, `full_name`, `email`, `phone`, `status`, `role`, `archived_at`) VALUES
-(1, 'admin', '$2y$10$UfGmDX8BKdlUurCliyRiqembDXdTVOZiWvjqwysnTF39lE7USKAwq', 'Health Center Admin', 'admin@bayog.local', '09123456789', 'Active', 'Admin', NULL);
+(1, 'admin', '$2y$12$AiQEugISqLVAH/vFuWp3N.gZm5zgkQdq07VTT8TjF87Q/I0/BtXBG', 'Health Center Admin', 'admin@example.com', '09123456789', 'Active', 'Admin', NULL);
 
 -- --------------------------------------------------------
 
@@ -197,7 +202,8 @@ CREATE TABLE `visits` (
   `disposition` varchar(50) DEFAULT 'Treated & Discharged',
   `follow_up_date` date DEFAULT NULL,
   `followup_reminded_at` datetime DEFAULT NULL,
-  `referral_details` varchar(255) DEFAULT NULL
+  `referral_details` varchar(255) DEFAULT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
@@ -205,9 +211,9 @@ CREATE TABLE `visits` (
 --
 
 INSERT INTO `visits` (`id`, `patient_id`, `visit_date`, `reason`, `schedule_id`, `attending_provider`, `bp`, `temperature`, `weight_kg`, `diagnosis`, `treatment`, `disposition`, `follow_up_date`, `followup_reminded_at`, `referral_details`) VALUES
-(1, 1, '2026-12-03', 'Having a high fever and fatigue', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Treated & Discharged', NULL, NULL, NULL),
-(2, 2, '2026-12-03', 'Leg Injury', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Treated & Discharged', NULL, NULL, NULL),
-(3, 3, '2026-12-03', 'Diabetes', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Treated & Discharged', NULL, NULL, NULL);
+(1, 1, '2026-12-03', 'Routine BP & Wellness Check', NULL, 'Dr. Ramon Santos', '120/80', '36.7', '64.0', 'Normal blood pressure', 'Continue healthy diet', 'Treated & Discharged', NULL, NULL, NULL),
+(2, 2, '2026-12-03', 'Minor Ankle Sprain Evaluation', NULL, 'Dr. Ramon Santos', '118/76', '36.6', '55.5', 'Mild right ankle sprain', 'Rest, cold compress', 'Treated & Discharged', NULL, NULL, NULL),
+(3, 3, '2026-12-03', 'Senior Citizen BP Monitoring', NULL, 'Dr. Ramon Santos', '132/84', '36.8', '61.0', 'Pre-hypertension monitoring', 'Low-sodium diet advised', 'Treated & Discharged', NULL, NULL, NULL);
 
 -- --------------------------------------------------------
 

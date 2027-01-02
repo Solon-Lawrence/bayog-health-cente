@@ -51,22 +51,28 @@ from database import (
 )
 from models import (
     DISPOSITIONS,
+    NKA_VALUES,
     PRIORITY_GROUPS,
     CompleteCheckupRequest,
     HouseholdCreateRequest,
     NoticeEmailRequest,
     PatientCreateRequest,
+    PatientUpdateRequest,
     PatientVerifyRequest,
     PublicResidentRegisterRequest,
     PublicStatusLookupRequest,
     ScheduleCreateRequest,
+    TriageVitalsRequest,
     VisitCreateRequest,
+    VisitUpdateRequest,
     evaluate_vital_review_flags,
+    has_urgent_vital_flags,
     is_valid_contact,
     is_valid_email,
     is_valid_person_name,
     normalize_ph_mobile,
     normalize_purok_address,
+    validate_allergies,
     validate_bp,
     validate_clinical_priority,
     validate_temperature,
@@ -109,7 +115,7 @@ def _load_or_create_secret_key() -> str:
 
 SECRET_KEY = _load_or_create_secret_key()
 HTTPS_ONLY = os.getenv("BAYOG_HTTPS_ONLY", "0").strip().lower() in ("1", "true", "yes", "on")
-SESSION_MAX_AGE_SECONDS = 60 * 60 * 12  # 12 hours
+SESSION_MAX_AGE_SECONDS = 60 * 60 * 2  # 2 hours (7200 seconds) for shared clinic PC safety
 GMAIL_SENDER = os.getenv("BAYOG_GMAIL_SENDER", "").strip()
 GMAIL_APP_PASSWORD = os.getenv("BAYOG_GMAIL_APP_PASSWORD", "").strip()
 SEMAPHORE_API_KEY = os.getenv("SEMAPHORE_API_KEY", "").strip()
@@ -414,18 +420,7 @@ def age_label(v: Any) -> str:
     return f"{age} yr{'s' if age != 1 else ''} old"
 
 
-_NKA_VALUES = {
-    "none",
-    "nka",
-    "nkda",
-    "no known allergies",
-    "no known allergy",
-    "no allergies",
-    "no allergy",
-    "wala",
-    "n/a",
-    "na",
-}
+_NKA_VALUES = NKA_VALUES
 
 
 def allergy_state(v: Any) -> str:
@@ -445,7 +440,8 @@ templates.env.filters["calc_age"] = calc_age
 templates.env.filters["age_label"] = age_label
 templates.env.filters["allergy_state"] = allergy_state
 templates.env.filters["vital_flags"] = lambda row: evaluate_vital_review_flags(
-    (row or {}).get("bp"), (row or {}).get("temperature")
+    (row or {}).get("bp") or (row or {}).get("triage_bp"),
+    (row or {}).get("temperature") or (row or {}).get("triage_temperature"),
 )
 
 
@@ -499,14 +495,16 @@ def get_pending_patient_count() -> int:
         return 0
 
 
-STAFF_ROLES = ("Admin", "Nurse", "BHW")
+STAFF_ROLES = ("Admin", "Doctor", "Nurse", "BHW")
 
 
 def normalize_role(role: Optional[str]) -> str:
     val = (role or "").strip().lower()
     if val == "admin":
         return "Admin"
-    if val in ("nurse", "doctor", "midwife", "clinical"):
+    if val in ("doctor", "physician", "md"):
+        return "Doctor"
+    if val in ("nurse", "midwife", "clinical"):
         return "Nurse"
     return "BHW"
 
@@ -516,7 +514,7 @@ def is_admin_role(role: Optional[str]) -> bool:
 
 
 def is_clinical_role(role: Optional[str]) -> bool:
-    return normalize_role(role) in ("Admin", "Nurse")
+    return normalize_role(role) in ("Admin", "Doctor", "Nurse")
 
 
 def render(
@@ -625,7 +623,7 @@ def require_html_clinical(request: Request) -> Tuple[Optional[Dict[str, Any]], O
     if resp is not None:
         return None, resp
     if not is_clinical_role(u["role"]):
-        flash(request, "Clinical access only (Nurse or Admin role required).", "error")
+        flash(request, "Clinical access only (Doctor, Nurse, or Admin role required).", "error")
         return None, RedirectResponse("/dashboard", status_code=303)
     return u, None
 
@@ -679,7 +677,7 @@ def require_api_clinical(
     if not is_clinical_role(current_user.get("role")):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Clinical role (Nurse or Admin) is required for this action.",
+            detail="Clinical role (Doctor, Nurse, or Admin) is required for this action.",
         )
     return current_user
 
@@ -699,7 +697,7 @@ def send_otp_email(to_email: str, otp_code: str) -> None:
     sender, app_pw = _gmail_credentials()
     if not sender or not app_pw:
         raise RuntimeError(
-            "Email settings are not configured. Set BAYOG_GMAIL_SENDER and BAYOG_GMAIL_APP_PASSWORD in .env."
+            "Email sending is not configured yet. Please contact the system administrator."
         )
     if not is_valid_email(to_email):
         raise ValueError("Invalid recipient email address.")
@@ -760,7 +758,7 @@ def _can_queue_email(to_email: Optional[str]) -> Tuple[bool, str]:
         return False, "invalid email address on file"
     sender, app_pw = _gmail_credentials()
     if not sender or not app_pw or not is_valid_email(sender):
-        return False, "Gmail SMTP is not configured in .env"
+        return False, "email sending is not configured yet"
     return True, clean_email
 
 
@@ -1146,9 +1144,9 @@ def _send_notice_emails_background(schedule_id: int, notice_ids: List[int]) -> N
     smtp_init_error: Optional[str] = None
 
     if not sender or not app_pw:
-        smtp_init_error = "Missing BAYOG_GMAIL_SENDER or BAYOG_GMAIL_APP_PASSWORD in .env"
+        smtp_init_error = "Email sending is not configured yet. Please contact the system administrator."
     elif not is_valid_email(sender):
-        smtp_init_error = "Configured BAYOG_GMAIL_SENDER is not a valid email address"
+        smtp_init_error = "System sender email is invalid. Please contact the system administrator."
 
     sched_date_str = longdate(schedule["sched_date"])
     sched_time_str = t12(schedule["sched_time"])
@@ -1256,7 +1254,7 @@ def _send_notice_emails_background(schedule_id: int, notice_ids: List[int]) -> N
                 )
                 # Reset connection on auth/socket errors so subsequent attempts know or cleanly reconnect
                 if isinstance(exc, smtplib.SMTPAuthenticationError):
-                    smtp_init_error = "Gmail SMTP authentication failed. Check App Password in .env."
+                    smtp_init_error = "Email server authentication failed. Please contact the system administrator."
                 try:
                     if smtp_conn is not None:
                         smtp_conn.quit()
@@ -1549,7 +1547,7 @@ def forgot_password_post(
                     request,
                     "login.html",
                     {
-                        "error": "Failed to send OTP email. Check BAYOG_GMAIL_SENDER and BAYOG_GMAIL_APP_PASSWORD in .env.",
+                        "error": "Email sending is not configured yet or failed. Please contact the system administrator.",
                         "mode": "forgot",
                     },
                 )
@@ -1767,7 +1765,7 @@ def resident_register_post(
     sex_clean = sex.strip()
     purok_clean = normalize_purok_address(purok)
     pg_clean = priority_group.strip() or "General"
-    allergies_clean = allergies.replace("\x00", "").strip()[:255] or None
+    allergies_clean, allergy_err = validate_allergies(allergies)
     contact_raw = contact.replace("\x00", "").strip()
     contact_norm = normalize_ph_mobile(contact_raw) if contact_raw else None
     email_clean = email.replace("\x00", "").strip()[:100] or None
@@ -1823,6 +1821,8 @@ def resident_register_post(
         error = "Please select a valid Priority Group."
     elif pg_err:
         error = pg_err
+    elif allergy_err:
+        error = allergy_err
     elif not contact_raw and not email_clean:
         error = "Please provide at least a Contact Number or an Email Address."
     elif contact_raw and not contact_norm:
@@ -1835,16 +1835,15 @@ def resident_register_post(
         error = "You must agree to the Data Privacy Act (RA 10173) consent checkbox to register."
     else:
         dup = query(
-            "SELECT id, verification_status FROM patients "
+            "SELECT id FROM patients "
             "WHERE LOWER(full_name) = LOWER(%s) AND birthdate = %s LIMIT 1",
             (cleaned_name, bd_obj.isoformat()),
             one=True,
         )
         if dup:
-            status_note = dup.get("verification_status", "Verified")
             error = (
-                f"A registration for {cleaned_name} (born {bd_obj.isoformat()}) already exists "
-                f"(Current status: {status_note}). Please contact the Barangay Bayog Health Center if you need assistance."
+                "We could not complete this registration online because a record matching these details may already exist. "
+                "Please use Resident Status Lookup or visit the Barangay Bayog Health Center for assistance."
             )
         else:
             try:
@@ -1895,7 +1894,10 @@ def resident_register_post(
                     },
                 )
             except Exception:
-                error = "A registration with this name and birthdate already exists."
+                error = (
+                    "We could not complete this registration online because a record matching these details may already exist. "
+                    "Please use Resident Status Lookup or visit the Barangay Bayog Health Center for assistance."
+                )
 
     return render(
         request,
@@ -2398,7 +2400,7 @@ def patients_post(
     sex_clean = sex.strip()
     address = normalize_purok_address(purok)
     pg_clean = priority_group.strip() or "General"
-    allergies_clean = allergies.replace("\x00", "").strip()[:255] or None
+    allergies_clean, allergy_err = validate_allergies(allergies)
     contact_raw = contact.replace("\x00", "").strip()
     contact_norm = normalize_ph_mobile(contact_raw) if contact_raw else None
     email_clean = email.replace("\x00", "").strip()[:100] or None
@@ -2437,6 +2439,8 @@ def patients_post(
         error = "Invalid priority group selected."
     elif pg_err:
         error = pg_err
+    elif allergy_err:
+        error = allergy_err
     elif contact_raw and not contact_norm:
         error = "Contact number must be a valid 11-digit Philippine mobile number (e.g. 09123456789) or left blank."
     elif email_clean and not is_valid_email(email_clean):
@@ -2586,6 +2590,9 @@ def _fetch_patient_with_household(pid: int) -> Optional[Dict[str, Any]]:
 def patient_update_post(
     request: Request,
     pid: int,
+    full_name: str = Form(""),
+    birthdate: str = Form(""),
+    sex: str = Form(""),
     purok: str = Form(""),
     priority_group: str = Form("General"),
     allergies: str = Form(""),
@@ -2601,45 +2608,82 @@ def patient_update_post(
         flash(request, "Patient record not found.", "error")
         return RedirectResponse("/patients", status_code=303)
 
+    is_clin = is_clinical_role(u["role"])
     addr = normalize_purok_address(purok) if purok.strip() else (patient.get("address") or "")
-    # Only clinical providers (Nurse/Admin) can modify clinical fields (priority_group, allergies)
-    if is_clinical_role(u["role"]):
+
+    # Clinical staff (Admin / Doctor / Nurse) can edit full demographic & clinical details; BHWs edit contact/purok/household
+    if is_clin:
+        new_name = clean_name(full_name.replace("\x00", "")) if full_name.strip() else patient["full_name"]
+        bd_obj = parse_date_obj(birthdate.strip()) if birthdate.strip() else parse_date_obj(patient.get("birthdate"))
+        new_sex = sex.strip() if sex.strip() else (patient.get("sex") or "")
         pg_clean = priority_group.strip() or "General"
-        allergies_clean = allergies.replace("\x00", "").strip()[:255] or None
+        allergies_clean, allergy_err = validate_allergies(allergies)
     else:
+        new_name = patient["full_name"]
+        bd_obj = parse_date_obj(patient.get("birthdate"))
+        new_sex = patient.get("sex") or ""
         pg_clean = patient.get("priority_group") or "General"
-        allergies_clean = patient.get("allergies")
+        allergies_clean, allergy_err = patient.get("allergies"), None
+
     contact_raw = contact.replace("\x00", "").strip()
     existing_contact = (patient.get("contact") or "").strip()
     if not contact_raw:
         contact_to_save = None
         contact_valid = True
     elif contact_raw == existing_contact:
-        # Preserve existing seeded demo numbers unchanged when editing other clinical fields
         contact_to_save = existing_contact
         contact_valid = True
     else:
         contact_to_save = normalize_ph_mobile(contact_raw)
         contact_valid = contact_to_save is not None
+
     email_clean = email.replace("\x00", "").strip()[:100] or None
     hid_raw = household_id.strip()
     hid: Optional[int] = safe_int(hid_raw, 0) if hid_raw else None
     if hid == 0 or (hid is not None and not _is_valid_id(hid)):
         hid = None
 
-    bd_obj = parse_date_obj(patient.get("birthdate"))
     pg_err = (
-        validate_clinical_priority(bd_obj, patient.get("sex") or "", pg_clean)
-        if (bd_obj and pg_clean in PRIORITY_GROUPS)
+        validate_clinical_priority(bd_obj, new_sex, pg_clean)
+        if (bd_obj and new_sex in ("Male", "Female") and pg_clean in PRIORITY_GROUPS)
         else None
     )
 
-    if addr and addr not in PUROK_OPTIONS:
+    earliest_visit = query(
+        "SELECT MIN(visit_date) AS min_vd FROM visits WHERE patient_id = %s",
+        (pid,),
+        one=True,
+    )
+    min_visit_date = parse_date_obj(earliest_visit.get("min_vd")) if earliest_visit else None
+
+    dup_other = (
+        query(
+            "SELECT id FROM patients WHERE LOWER(full_name) = LOWER(%s) AND birthdate = %s AND id != %s LIMIT 1",
+            (new_name, bd_obj.isoformat(), pid),
+            one=True,
+        )
+        if (new_name and bd_obj)
+        else None
+    )
+
+    if not new_name or len(new_name) < 2 or len(new_name) > 100 or not is_valid_person_name(new_name):
+        flash(request, "Full name must contain 2–100 valid name characters (at least 2 letters).", "error")
+    elif not bd_obj or bd_obj > date.today() or bd_obj < date(1900, 1, 1):
+        flash(request, "Please enter a valid birthdate (1900 up to today).", "error")
+    elif min_visit_date and bd_obj > min_visit_date:
+        flash(request, f"Birthdate cannot be later than an existing recorded visit ({min_visit_date.isoformat()}).", "error")
+    elif new_sex not in ("Male", "Female"):
+        flash(request, "Sex must be Male or Female.", "error")
+    elif dup_other:
+        flash(request, f"Another patient record already exists for '{new_name}' born {bd_obj.isoformat()}.", "error")
+    elif addr and addr not in PUROK_OPTIONS:
         flash(request, "Please select a valid Purok (Purok 1 to Purok 10).", "error")
     elif pg_clean not in PRIORITY_GROUPS:
         flash(request, "Invalid priority group selected.", "error")
     elif pg_err:
         flash(request, pg_err, "error")
+    elif allergy_err:
+        flash(request, allergy_err, "error")
     elif not contact_valid:
         flash(request, "Contact number must be a valid 11-digit Philippine mobile number (e.g. 09123456789).", "error")
     elif email_clean and not is_valid_email(email_clean):
@@ -2649,17 +2693,44 @@ def patient_update_post(
     else:
         old_allergies = (patient.get("allergies") or "").strip()
         new_allergies = (allergies_clean or "").strip()
+        changed_fields = []
+        if new_name != patient.get("full_name"):
+            changed_fields.append(f"name='{patient.get('full_name')}'->'{new_name}'")
+        if str(patient.get("birthdate")) != bd_obj.isoformat():
+            changed_fields.append(f"birthdate={bd_obj.isoformat()}")
+        if new_sex != patient.get("sex"):
+            changed_fields.append(f"sex={new_sex}")
+        if (addr or patient.get("address")) != patient.get("address"):
+            changed_fields.append(f"purok={addr}")
+        if pg_clean != (patient.get("priority_group") or "General"):
+            changed_fields.append(f"priority={pg_clean}")
+        if old_allergies != new_allergies:
+            changed_fields.append("allergies")
+
         run(
-            "UPDATE patients SET household_id = %s, address = %s, priority_group = %s, allergies = %s, contact = %s, email = %s WHERE id = %s",
-            (hid, addr or patient.get("address"), pg_clean, allergies_clean, contact_to_save, email_clean, pid),
+            "UPDATE patients SET full_name = %s, birthdate = %s, sex = %s, household_id = %s, "
+            "address = %s, priority_group = %s, allergies = %s, contact = %s, email = %s WHERE id = %s",
+            (
+                new_name,
+                bd_obj.isoformat(),
+                new_sex,
+                hid,
+                addr or patient.get("address"),
+                pg_clean,
+                allergies_clean,
+                contact_to_save,
+                email_clean,
+                pid,
+            ),
         )
+        detail_summary = ", ".join(changed_fields) if changed_fields else "contact/household fields"
         if old_allergies != new_allergies:
             log_audit(
                 u,
                 "allergy_updated",
                 "patient",
                 pid,
-                f"Allergies updated for {patient['full_name']}",
+                f"Allergies/profile updated for {new_name} ({detail_summary})",
             )
         else:
             log_audit(
@@ -2667,7 +2738,7 @@ def patient_update_post(
                 "patient_profile_updated",
                 "patient",
                 pid,
-                f"Profile updated for {patient['full_name']}",
+                f"Profile updated for {new_name} ({detail_summary})",
             )
         flash(request, "Patient clinical profile updated.", "msg")
     return RedirectResponse(f"/patients/{pid}", status_code=303)
@@ -2678,9 +2749,6 @@ def patient_view_get(request: Request, pid: int):
     u, resp = require_html_user(request)
     if resp:
         return resp
-    if not is_clinical_role(u["role"]):
-        flash(request, "Clinical access only: only a Nurse or Admin can record clinical visits.", "error")
-        return RedirectResponse(f"/patients/{pid}", status_code=303)
     patient = _fetch_patient_with_household(pid)
     if not patient:
         return render(
@@ -2797,16 +2865,26 @@ def patient_view_post(
     elif fup_obj and fup_obj < vdate:
         err = "Follow-up date cannot be earlier than the visit date."
     else:
+        # Only block accidental rapid double-submit within 10 seconds with identical clinical fields;
+        # allow legitimate same-day repeat visits (e.g. afternoon BP recheck or follow-up assessment).
+        recent_cutoff = (datetime.now() - timedelta(seconds=10)).strftime("%Y-%m-%d %H:%M:%S")
         dup_visit = query(
-            "SELECT id FROM visits WHERE patient_id = %s AND visit_date = %s AND LOWER(reason) = LOWER(%s) LIMIT 1",
-            (pid, vdate.isoformat(), reason_clean),
+            "SELECT id FROM visits WHERE patient_id = %s AND visit_date = %s AND LOWER(reason) = LOWER(%s) "
+            "AND COALESCE(bp, '') = %s AND COALESCE(temperature, '') = %s "
+            "AND COALESCE(diagnosis, '') = %s AND created_at IS NOT NULL AND created_at >= %s LIMIT 1",
+            (
+                pid,
+                vdate.isoformat(),
+                reason_clean,
+                bp_norm or "",
+                temp_norm or "",
+                diagnosis.replace("\x00", "").strip()[:2000],
+                recent_cutoff,
+            ),
             one=True,
         )
         if dup_visit:
-            err = (
-                f"Duplicate visit prevented: '{reason_clean}' on {vdate.isoformat()} "
-                "is already recorded for this patient."
-            )
+            err = "Duplicate submission ignored: this exact visit was just saved seconds ago."
 
     if err:
         visits = query(
@@ -2838,8 +2916,8 @@ def patient_view_post(
         """
         INSERT INTO visits
         (patient_id, visit_date, reason, attending_provider, bp, temperature,
-         weight_kg, diagnosis, treatment, disposition, referral_details, follow_up_date)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+         weight_kg, diagnosis, treatment, disposition, referral_details, follow_up_date, created_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             pid,
@@ -2854,10 +2932,118 @@ def patient_view_post(
             disp_clean,
             ref_clean,
             fup_obj.isoformat() if fup_obj else None,
+            now_str(),
         ),
     )
     log_audit(u, "visit_recorded", "visit", vid, f"Walk-in visit for {patient['full_name']} ({reason_clean[:80]})")
     flash(request, "Clinical visit recorded.", "msg")
+    return RedirectResponse(f"/patients/{pid}", status_code=303)
+
+
+@app.post("/patients/{pid}/visits/{vid}/edit", dependencies=[Depends(verify_csrf)], include_in_schema=False)
+def patient_visit_edit_post(
+    request: Request,
+    pid: int,
+    vid: int,
+    visit_date: str = Form(""),
+    reason: str = Form(""),
+    attending_provider: str = Form(""),
+    bp: str = Form(""),
+    temperature: str = Form(""),
+    weight_kg: str = Form(""),
+    diagnosis: str = Form(""),
+    treatment: str = Form(""),
+    disposition: str = Form(""),
+    referral_details: str = Form(""),
+    follow_up_date: str = Form(""),
+):
+    u, resp = require_html_user(request)
+    if resp:
+        return resp
+    if not is_clinical_role(u["role"]):
+        flash(request, "Clinical access only: only a Doctor, Nurse, or Admin can amend clinical visits.", "error")
+        return RedirectResponse(f"/patients/{pid}", status_code=303)
+
+    patient = _fetch_patient_with_household(pid)
+    existing_visit = (
+        query("SELECT * FROM visits WHERE id = %s AND patient_id = %s", (vid, pid), one=True)
+        if (_is_valid_id(pid) and _is_valid_id(vid))
+        else None
+    )
+    if not patient or not existing_visit:
+        flash(request, "Visit record not found.", "error")
+        return RedirectResponse(f"/patients/{pid}" if patient else "/patients", status_code=303)
+
+    vdate = parse_date_obj(visit_date)
+    patient_bd = parse_date_obj(patient.get("birthdate"))
+    reason_clean = reason.replace("\x00", "").strip()[:255]
+    provider_clean = clean_name(attending_provider.replace("\x00", ""))[:100]
+    bp_norm, bp_err = validate_bp(bp)
+    temp_norm, temp_err = validate_temperature(temperature)
+    wt_norm, wt_err = validate_weight_kg(weight_kg)
+    disp_clean = disposition.strip()
+    ref_clean = referral_details.replace("\x00", "").strip()[:255] or None
+    fup_raw = follow_up_date.strip()
+    fup_obj = parse_date_obj(fup_raw) if fup_raw else None
+
+    err = ""
+    if not vdate or len(reason_clean) < 2:
+        err = "Please enter a valid visit date and reason (at least 2 characters)."
+    elif vdate > date.today():
+        err = "Visit date cannot be in the future."
+    elif patient_bd and vdate < patient_bd:
+        err = "Visit date cannot be earlier than the patient's birthdate."
+    elif provider_clean and not is_valid_person_name(provider_clean):
+        err = "Attending provider name must contain at least 2 letters and only valid name characters."
+    elif bp_err:
+        err = bp_err
+    elif temp_err:
+        err = temp_err
+    elif wt_err:
+        err = wt_err
+    elif disp_clean not in DISPOSITIONS:
+        err = "Please select a valid patient disposition."
+    elif fup_raw and not fup_obj:
+        err = "Please enter a valid follow-up date."
+    elif fup_obj and fup_obj < vdate:
+        err = "Follow-up date cannot be earlier than the visit date."
+
+    if err:
+        flash(request, f"Could not amend visit: {err}", "error")
+        return RedirectResponse(f"/patients/{pid}", status_code=303)
+
+    run(
+        """
+        UPDATE visits
+        SET visit_date = %s, reason = %s, attending_provider = %s, bp = %s,
+            temperature = %s, weight_kg = %s, diagnosis = %s, treatment = %s,
+            disposition = %s, referral_details = %s, follow_up_date = %s
+        WHERE id = %s AND patient_id = %s
+        """,
+        (
+            vdate.isoformat(),
+            reason_clean,
+            provider_clean or None,
+            bp_norm,
+            temp_norm,
+            wt_norm,
+            diagnosis.replace("\x00", "").strip()[:2000] or None,
+            treatment.replace("\x00", "").strip()[:2000] or None,
+            disp_clean,
+            ref_clean,
+            fup_obj.isoformat() if fup_obj else None,
+            vid,
+            pid,
+        ),
+    )
+    log_audit(
+        u,
+        "visit_amended",
+        "visit",
+        vid,
+        f"Amended visit #{vid} for {patient['full_name']} ({reason_clean[:70]})",
+    )
+    flash(request, f"Clinical visit #{vid} amended and recorded in the audit log.", "msg")
     return RedirectResponse(f"/patients/{pid}", status_code=303)
 
 
@@ -3151,6 +3337,25 @@ def schedules_post(
 
 
 # ---------- Schedule Check-Up Queue & Completion Slip ----------
+_PRIORITY_LANE_GROUPS = {"Pregnant", "Senior Citizen", "PWD", "Infant/Pediatric"}
+
+
+def _queue_row_sort_key(r: Dict[str, Any]) -> Tuple[int, int, str, int, int]:
+    """
+    Sort queue rows so active Waiting patients appear first, with Priority Groups
+    (Pregnant, Senior Citizen, PWD, Infant/Pediatric) ahead of General while
+    preserving arrival order within each lane.
+    """
+    st = r.get("status") or "Scheduled"
+    status_rank = {"Waiting": 0, "Scheduled": 1, "Done": 2, "No-Show": 3}.get(st, 4)
+    pg = (r.get("priority_group") or "General").strip()
+    is_priority_lane = 0 if pg in _PRIORITY_LANE_GROUPS else 1
+    lane_rank = is_priority_lane if st == "Waiting" else 0
+    arrived = str(r.get("checked_in_at") or "") if st == "Waiting" else ""
+    qno = int(r["queue_no"]) if r.get("queue_no") is not None else 999999
+    return (status_rank, lane_rank, arrived, qno, int(r["id"]))
+
+
 def _get_schedule_queue_data(sid: int) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]], Dict[str, Any]]:
     empty_counts: Dict[str, Any] = {
         "total": 0,
@@ -3171,6 +3376,8 @@ def _get_schedule_queue_data(sid: int) -> Tuple[Optional[Dict[str, Any]], List[D
         """
         SELECT sa.id, sa.schedule_id, sa.patient_id, sa.queue_no, sa.status,
                sa.checked_in_at, sa.completed_at, sa.completed_by, sa.visit_id,
+               sa.triage_bp, sa.triage_temperature, sa.triage_weight_kg,
+               sa.triage_recorded_by, sa.triage_recorded_at,
                p.full_name, p.birthdate, p.sex, p.address, p.contact, p.email,
                p.priority_group, p.allergies,
                v.bp, v.temperature, v.weight_kg, v.disposition, v.referral_details
@@ -3178,10 +3385,10 @@ def _get_schedule_queue_data(sid: int) -> Tuple[Optional[Dict[str, Any]], List[D
         JOIN patients p ON p.id = sa.patient_id
         LEFT JOIN visits v ON v.id = sa.visit_id
         WHERE sa.schedule_id = %s
-        ORDER BY COALESCE(sa.queue_no, 999999) ASC, sa.id ASC
         """,
         (sid,),
     )
+    rows.sort(key=_queue_row_sort_key)
     max_slots = int(schedule["max_slots"]) if schedule.get("max_slots") is not None else None
     remaining_slots = max(0, max_slots - len(rows)) if max_slots is not None else None
     counts: Dict[str, Any] = {
@@ -3218,26 +3425,52 @@ def _complete_attendance_record(
     disposition: str,
     follow_up_date: Optional[str],
     referral_details: Optional[str] = None,
+    confirm_urgent_discharge: bool = False,
 ) -> Tuple[bool, str, Optional[int]]:
     if schedule.get("status") != "Active":
         return False, "Cannot complete check-ups for a Cancelled schedule.", None
 
+    sched_d = parse_date_obj(schedule.get("sched_date"))
+    if sched_d and sched_d > date.today():
+        return (
+            False,
+            f"Cannot mark check-ups as Done for a future-dated schedule ({sched_d.isoformat()}). "
+            "Check-ups can only be completed on or after the scheduled service date.",
+            None,
+        )
+
     if att["status"] == "Done" or att.get("visit_id"):
         return False, "Check-up is already marked as Done for this patient (duplicate check-up prevented).", None
+
+    disp_clean = (disposition or "").strip()
+    if disp_clean not in DISPOSITIONS:
+        return False, "Please explicitly select a patient Disposition before saving.", None
 
     provider_raw = clean_name((attending_provider or "").replace("\x00", ""))[:100]
     if provider_raw and not is_valid_person_name(provider_raw):
         return False, "Attending provider name must contain at least 2 letters and only valid name characters.", None
 
-    bp_norm, bp_err = validate_bp(bp)
+    bp_input = bp if (bp and str(bp).strip()) else att.get("triage_bp")
+    temp_input = temperature if (temperature and str(temperature).strip()) else att.get("triage_temperature")
+    wt_input = weight_kg if (weight_kg and str(weight_kg).strip()) else att.get("triage_weight_kg")
+
+    bp_norm, bp_err = validate_bp(bp_input)
     if bp_err:
         return False, bp_err, None
-    temp_norm, temp_err = validate_temperature(temperature)
+    temp_norm, temp_err = validate_temperature(temp_input)
     if temp_err:
         return False, temp_err, None
-    wt_norm, wt_err = validate_weight_kg(weight_kg)
+    wt_norm, wt_err = validate_weight_kg(wt_input)
     if wt_err:
         return False, wt_err, None
+
+    if has_urgent_vital_flags(bp_norm, temp_norm) and disp_clean == "Treated & Discharged" and not confirm_urgent_discharge:
+        return (
+            False,
+            "Urgent Clinical Review Alert: BP or Temperature is in the Urgent range. "
+            "Please select 'For Follow-Up' or 'Referred to Hospital/RHU', or explicitly confirm urgent discharge.",
+            None,
+        )
 
     fup_raw = (follow_up_date or "").strip()
     fup = parse_date_obj(fup_raw) if fup_raw else None
@@ -3247,15 +3480,14 @@ def _complete_attendance_record(
         return False, "Follow-up date cannot be in the past.", None
 
     provider = (provider_raw or schedule["doctor"])[:100]
-    disp = disposition if disposition in DISPOSITIONS else "Treated & Discharged"
     ref_clean = (referral_details or "").replace("\x00", "").strip()[:255] or None
 
     visit_id = insert(
         """
         INSERT INTO visits
         (patient_id, schedule_id, visit_date, reason, attending_provider,
-         bp, temperature, weight_kg, diagnosis, treatment, disposition, referral_details, follow_up_date)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+         bp, temperature, weight_kg, diagnosis, treatment, disposition, referral_details, follow_up_date, created_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             att["patient_id"],
@@ -3268,9 +3500,10 @@ def _complete_attendance_record(
             wt_norm,
             diagnosis.replace("\x00", "").strip()[:2000],
             (treatment or "").replace("\x00", "").strip()[:2000] or None,
-            disp,
+            disp_clean,
             ref_clean,
             fup.isoformat() if fup else None,
+            now_str(),
         ),
     )
 
@@ -3307,6 +3540,9 @@ def schedule_queue_get(request: Request, sid: int):
     )
     available_patients = [p for p in all_verified if p["id"] not in queued_ids]
 
+    sched_d = parse_date_obj(schedule.get("sched_date"))
+    is_future_schedule = bool(sched_d and sched_d > date.today())
+
     return render(
         request,
         "schedule_queue.html",
@@ -3315,6 +3551,8 @@ def schedule_queue_get(request: Request, sid: int):
             "rows": rows,
             "counts": counts,
             "available_patients": available_patients,
+            "is_future_schedule": is_future_schedule,
+            "reopen_modal": None,
         },
         active_page="schedules",
     )
@@ -3549,6 +3787,82 @@ def schedule_queue_noshow(
     return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
 
+@app.post("/schedules/{sid}/queue/{att_id}/triage", dependencies=[Depends(verify_csrf)], include_in_schema=False)
+def schedule_queue_triage(
+    request: Request,
+    sid: int,
+    att_id: int,
+    bp: str = Form(""),
+    temperature: str = Form(""),
+    weight_kg: str = Form(""),
+):
+    u, resp = require_html_user(request)
+    if resp:
+        return resp
+    schedule = query("SELECT id, status FROM schedules WHERE id = %s", (sid,), one=True) if _is_valid_id(sid) else None
+    if not schedule:
+        flash(request, "Schedule not found.", "error")
+        return RedirectResponse("/schedules", status_code=303)
+    if schedule["status"] != "Active":
+        flash(request, "Cannot record triage vitals on a Cancelled schedule.", "error")
+        return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
+
+    att = (
+        query(
+            """
+            SELECT sa.id, sa.status, sa.checked_in_at, p.full_name
+            FROM schedule_attendance sa
+            JOIN patients p ON p.id = sa.patient_id
+            WHERE sa.id = %s AND sa.schedule_id = %s
+            """,
+            (att_id, sid),
+            one=True,
+        )
+        if _is_valid_id(att_id)
+        else None
+    )
+    if not att:
+        flash(request, "Queue entry not found.", "error")
+        return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
+    if att["status"] == "Done":
+        flash(request, "Check-up is already Done; amend the visit from the patient's profile instead.", "error")
+        return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
+
+    bp_norm, bp_err = validate_bp(bp)
+    temp_norm, temp_err = validate_temperature(temperature)
+    wt_norm, wt_err = validate_weight_kg(weight_kg)
+
+    if bp_err or temp_err or wt_err:
+        flash(request, bp_err or temp_err or wt_err or "Invalid triage vital sign.", "error")
+        return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
+    if not (bp_norm or temp_norm or wt_norm):
+        flash(request, "Please enter at least one triage vital sign (BP, Temperature, or Weight).", "error")
+        return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
+
+    ts = now_str()
+    next_status = "Waiting" if att["status"] in ("Scheduled", "Waiting") else att["status"]
+    checked_in = att["checked_in_at"] or ts
+    run(
+        """
+        UPDATE schedule_attendance
+        SET status = %s, checked_in_at = %s,
+            triage_bp = %s, triage_temperature = %s, triage_weight_kg = %s,
+            triage_recorded_by = %s, triage_recorded_at = %s
+        WHERE id = %s
+        """,
+        (next_status, checked_in, bp_norm, temp_norm, wt_norm, u["full_name"][:100], ts, att_id),
+    )
+    log_audit(
+        u,
+        "triage_recorded",
+        "schedule_attendance",
+        att_id,
+        f"Triage vitals for {att['full_name']} (BP={bp_norm or '-'}, Temp={temp_norm or '-'}, Wt={wt_norm or '-'})",
+    )
+    flash(request, f"Triage vitals saved for {att['full_name']}.", "msg")
+    return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
+
+
 @app.post("/schedules/{sid}/queue/{att_id}/complete", dependencies=[Depends(verify_csrf)], include_in_schema=False)
 def schedule_queue_complete(
     request: Request,
@@ -3561,9 +3875,10 @@ def schedule_queue_complete(
     weight_kg: str = Form(""),
     diagnosis: str = Form(""),
     treatment: str = Form(""),
-    disposition: str = Form("Treated & Discharged"),
+    disposition: str = Form(""),
     referral_details: str = Form(""),
     follow_up_date: str = Form(""),
+    confirm_urgent_discharge: Optional[str] = Form(None),
     send_summary_email: Optional[str] = Form(None),
     include_clinical_details: Optional[str] = Form(None),
 ):
@@ -3571,7 +3886,7 @@ def schedule_queue_complete(
     if resp:
         return resp
     if not is_clinical_role(u["role"]):
-        flash(request, "Clinical access only: only a Nurse or Admin can complete check-ups and record diagnoses.", "error")
+        flash(request, "Clinical access only: only a Doctor, Nurse, or Admin can complete check-ups and record diagnoses.", "error")
         return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
     schedule = query("SELECT * FROM schedules WHERE id = %s", (sid,), one=True) if _is_valid_id(sid) else None
@@ -3581,7 +3896,12 @@ def schedule_queue_complete(
 
     att = (
         query(
-            "SELECT * FROM schedule_attendance WHERE id = %s AND schedule_id = %s",
+            """
+            SELECT sa.*, p.full_name, p.birthdate, p.sex, p.allergies, p.priority_group
+            FROM schedule_attendance sa
+            JOIN patients p ON p.id = sa.patient_id
+            WHERE sa.id = %s AND sa.schedule_id = %s
+            """,
             (att_id, sid),
             one=True,
         )
@@ -3592,9 +3912,52 @@ def schedule_queue_complete(
         flash(request, "Queue entry not found.", "error")
         return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
+    def _render_queue_with_modal_error(err_msg: str) -> HTMLResponse:
+        sched_data, rows, counts = _get_schedule_queue_data(sid)
+        queued_ids = {r["patient_id"] for r in rows}
+        all_verified = query(
+            "SELECT id, full_name, birthdate, address, priority_group, allergies "
+            "FROM patients WHERE verification_status = 'Verified' ORDER BY full_name"
+        )
+        avail = [p for p in all_verified if p["id"] not in queued_ids]
+        sd = parse_date_obj(schedule.get("sched_date"))
+        return render(
+            request,
+            "schedule_queue.html",
+            {
+                "schedule": sched_data or schedule,
+                "rows": rows,
+                "counts": counts,
+                "available_patients": avail,
+                "is_future_schedule": bool(sd and sd > date.today()),
+                "reopen_modal": {
+                    "error": err_msg,
+                    "att_id": att_id,
+                    "name": att["full_name"],
+                    "age_sex": f"{age_label(att.get('birthdate'))} • {att.get('sex') or ''}",
+                    "allergies": att.get("allergies") or "",
+                    "allergy_state": allergy_state(att.get("allergies")),
+                    "priority": att.get("priority_group") or "General",
+                    "attending_provider": attending_provider,
+                    "bp": bp,
+                    "temperature": temperature,
+                    "weight_kg": weight_kg,
+                    "diagnosis": diagnosis,
+                    "treatment": treatment,
+                    "disposition": disposition,
+                    "referral_details": referral_details,
+                    "follow_up_date": follow_up_date,
+                    "confirm_urgent_discharge": bool(confirm_urgent_discharge),
+                    "send_summary_email": bool(send_summary_email),
+                    "include_clinical_details": bool(include_clinical_details),
+                },
+            },
+            active_page="schedules",
+            status_code=400,
+        )
+
     if not diagnosis.strip():
-        flash(request, "Findings / Diagnosis is required to mark a check-up as Done.", "error")
-        return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
+        return _render_queue_with_modal_error("Findings / Diagnosis is required to mark a check-up as Done.")
 
     ok, msg, visit_id = _complete_attendance_record(
         schedule=schedule,
@@ -3609,10 +3972,19 @@ def schedule_queue_complete(
         disposition=disposition,
         follow_up_date=follow_up_date,
         referral_details=referral_details,
+        confirm_urgent_discharge=bool(confirm_urgent_discharge),
     )
-    if ok:
-        log_audit(u, "checkup_completed", "visit", visit_id, f"Completed check-up for schedule #{sid} ({schedule['service'][:80]})")
-    if ok and send_summary_email:
+    if not ok:
+        if att.get("status") == "Done" or schedule.get("status") != "Active":
+            flash(request, msg, "error")
+            return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
+        return _render_queue_with_modal_error(msg)
+
+    audit_note = f"Completed check-up for schedule #{sid} ({schedule['service'][:80]})"
+    if confirm_urgent_discharge and disposition.strip() == "Treated & Discharged":
+        audit_note += " [Urgent vital discharge confirmed]"
+    log_audit(u, "checkup_completed", "visit", visit_id, audit_note)
+    if send_summary_email:
         p = query("SELECT full_name, email FROM patients WHERE id = %s", (att["patient_id"],), one=True)
         if p:
             ok_em, target_em = _can_queue_email(p.get("email"))
@@ -3626,14 +3998,14 @@ def schedule_queue_complete(
                     schedule["service"],
                     date.today().isoformat(),
                     prov,
-                    disposition if disposition in DISPOSITIONS else "Treated & Discharged",
+                    disposition.strip(),
                     fup_clean.isoformat() if fup_clean else None,
                     diagnosis.strip()[:2000],
                     treatment.strip()[:2000] or None,
                     bool(include_clinical_details),
                 )
                 msg = f"{msg} Digital summary email queued to {target_em}."
-    flash(request, msg, "msg" if ok else "error")
+    flash(request, msg, "msg")
     return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
 
@@ -4663,7 +5035,7 @@ def api_public_register(
             )
 
     dup = query(
-        "SELECT id, verification_status FROM patients "
+        "SELECT id FROM patients "
         "WHERE LOWER(full_name) = LOWER(%s) AND birthdate = %s LIMIT 1",
         (payload.full_name, payload.birthdate.isoformat()),
         one=True,
@@ -4671,7 +5043,10 @@ def api_public_register(
     if dup:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Resident '{payload.full_name}' (born {payload.birthdate.isoformat()}) is already registered (status: {dup['verification_status']}).",
+            detail=(
+                "We could not complete this registration online because a record matching these details may already exist. "
+                "Please use Resident Status Lookup or contact Barangay Bayog Health Center for assistance."
+            ),
         )
 
     pid = insert(
@@ -5086,6 +5461,84 @@ def api_verify_patient(
     }
 
 
+@app.put(
+    "/api/patients/{patient_id}",
+    tags=["Patients"],
+    summary="Update patient demographic and clinical profile (Clinical staff only)",
+)
+def api_update_patient(
+    payload: PatientUpdateRequest,
+    patient_id: int = FastAPIPath(..., ge=1, le=MAX_DB_INT),
+    current_user: Dict[str, Any] = Depends(require_api_clinical),
+):
+    patient = query("SELECT * FROM patients WHERE id = %s", (patient_id,), one=True)
+    if not patient:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
+    if payload.household_id is not None:
+        h = query("SELECT id FROM households WHERE id = %s", (payload.household_id,), one=True)
+        if not h:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Household not found.")
+
+    dup = query(
+        "SELECT id FROM patients WHERE LOWER(full_name) = LOWER(%s) AND birthdate = %s AND id != %s LIMIT 1",
+        (payload.full_name, payload.birthdate.isoformat(), patient_id),
+        one=True,
+    )
+    if dup:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Another patient record already exists for '{payload.full_name}' (born {payload.birthdate.isoformat()}).",
+        )
+
+    earliest_visit = query("SELECT MIN(visit_date) AS min_vd FROM visits WHERE patient_id = %s", (patient_id,), one=True)
+    min_vd = parse_date_obj(earliest_visit.get("min_vd")) if earliest_visit else None
+    if min_vd and payload.birthdate > min_vd:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Birthdate cannot be later than an existing recorded visit ({min_vd.isoformat()}).",
+        )
+
+    run(
+        """
+        UPDATE patients
+        SET household_id = %s, full_name = %s, birthdate = %s, sex = %s,
+            contact = %s, address = %s, email = %s, priority_group = %s, allergies = %s
+        WHERE id = %s
+        """,
+        (
+            payload.household_id,
+            payload.full_name,
+            payload.birthdate.isoformat(),
+            payload.sex,
+            payload.contact,
+            payload.purok,
+            payload.email,
+            payload.priority_group,
+            payload.allergies,
+            patient_id,
+        ),
+    )
+    log_audit(
+        current_user,
+        "allergy_updated" if (patient.get("allergies") or "") != (payload.allergies or "") else "patient_profile_updated",
+        "patient",
+        patient_id,
+        f"API updated profile for {payload.full_name}",
+    )
+    return {
+        "id": patient_id,
+        "full_name": payload.full_name,
+        "birthdate": payload.birthdate.isoformat(),
+        "sex": payload.sex,
+        "address": payload.purok,
+        "priority_group": payload.priority_group,
+        "allergies": payload.allergies,
+        "contact": payload.contact,
+        "email": payload.email,
+        "household_id": payload.household_id,
+    }
+
+
 @app.post(
     "/api/patients/{patient_id}/visits",
     status_code=status.HTTP_201_CREATED,
@@ -5116,23 +5569,34 @@ def api_create_patient_visit(
             detail="Visit date cannot be earlier than the patient's birthdate.",
         )
 
+    recent_cutoff = (datetime.now() - timedelta(seconds=10)).strftime("%Y-%m-%d %H:%M:%S")
     dup_visit = query(
-        "SELECT id FROM visits WHERE patient_id = %s AND visit_date = %s AND LOWER(reason) = LOWER(%s) LIMIT 1",
-        (patient_id, payload.visit_date.isoformat(), payload.reason),
+        "SELECT id FROM visits WHERE patient_id = %s AND visit_date = %s AND LOWER(reason) = LOWER(%s) "
+        "AND COALESCE(bp, '') = %s AND COALESCE(temperature, '') = %s "
+        "AND COALESCE(diagnosis, '') = %s AND created_at IS NOT NULL AND created_at >= %s LIMIT 1",
+        (
+            patient_id,
+            payload.visit_date.isoformat(),
+            payload.reason,
+            (payload.bp or "").strip(),
+            (payload.temperature or "").strip(),
+            (payload.diagnosis or "").strip(),
+            recent_cutoff,
+        ),
         one=True,
     )
     if dup_visit:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Duplicate visit prevented: '{payload.reason}' on {payload.visit_date.isoformat()} is already recorded for this patient.",
+            detail="Duplicate submission prevented: this exact visit was just saved seconds ago.",
         )
 
     vid = insert(
         """
         INSERT INTO visits
         (patient_id, visit_date, reason, attending_provider, bp, temperature,
-         weight_kg, diagnosis, treatment, disposition, referral_details, follow_up_date)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+         weight_kg, diagnosis, treatment, disposition, referral_details, follow_up_date, created_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             patient_id,
@@ -5147,6 +5611,7 @@ def api_create_patient_visit(
             payload.disposition,
             (payload.referral_details or "").strip()[:255] or None,
             payload.follow_up_date.isoformat() if payload.follow_up_date else None,
+            now_str(),
         ),
     )
     log_audit(
@@ -5158,6 +5623,71 @@ def api_create_patient_visit(
     )
     return {
         "id": vid,
+        "patient_id": patient_id,
+        "visit_date": payload.visit_date.isoformat(),
+        "reason": payload.reason,
+        "disposition": payload.disposition,
+        "referral_details": payload.referral_details,
+        "vital_review_flags": evaluate_vital_review_flags(payload.bp, payload.temperature),
+    }
+
+
+@app.put(
+    "/api/patients/{patient_id}/visits/{visit_id}",
+    tags=["Patients"],
+    summary="Amend an existing clinical visit record with audit logging",
+)
+def api_amend_patient_visit(
+    payload: VisitUpdateRequest,
+    patient_id: int = FastAPIPath(..., ge=1, le=MAX_DB_INT),
+    visit_id: int = FastAPIPath(..., ge=1, le=MAX_DB_INT),
+    current_user: Dict[str, Any] = Depends(require_api_clinical),
+):
+    patient = query("SELECT id, full_name, birthdate FROM patients WHERE id = %s", (patient_id,), one=True)
+    visit = query("SELECT id FROM visits WHERE id = %s AND patient_id = %s", (visit_id, patient_id), one=True)
+    if not patient or not visit:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Visit record not found.")
+
+    patient_bd = parse_date_obj(patient.get("birthdate"))
+    if patient_bd and payload.visit_date < patient_bd:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Visit date cannot be earlier than the patient's birthdate.",
+        )
+
+    run(
+        """
+        UPDATE visits
+        SET visit_date = %s, reason = %s, attending_provider = %s, bp = %s,
+            temperature = %s, weight_kg = %s, diagnosis = %s, treatment = %s,
+            disposition = %s, referral_details = %s, follow_up_date = %s
+        WHERE id = %s AND patient_id = %s
+        """,
+        (
+            payload.visit_date.isoformat(),
+            payload.reason,
+            (payload.attending_provider or "").strip() or current_user["full_name"],
+            (payload.bp or "").strip() or None,
+            (payload.temperature or "").strip() or None,
+            (payload.weight_kg or "").strip() or None,
+            (payload.diagnosis or "").strip() or None,
+            (payload.treatment or "").strip() or None,
+            payload.disposition,
+            (payload.referral_details or "").strip()[:255] or None,
+            payload.follow_up_date.isoformat() if payload.follow_up_date else None,
+            visit_id,
+            patient_id,
+        ),
+    )
+    log_audit(
+        current_user,
+        "visit_amended",
+        "visit",
+        visit_id,
+        f"API amended visit #{visit_id} for {patient['full_name']} ({payload.reason[:70]})",
+    )
+    return {
+        "id": visit_id,
         "patient_id": patient_id,
         "visit_date": payload.visit_date.isoformat(),
         "reason": payload.reason,
@@ -5306,7 +5836,14 @@ def api_get_schedule_queue(
                 "completed_at": str(r["completed_at"]) if r["completed_at"] else None,
                 "completed_by": r["completed_by"],
                 "visit_id": r["visit_id"],
-                "vital_review_flags": evaluate_vital_review_flags(r.get("bp"), r.get("temperature")),
+                "triage_bp": r.get("triage_bp"),
+                "triage_temperature": r.get("triage_temperature"),
+                "triage_weight_kg": r.get("triage_weight_kg"),
+                "triage_recorded_by": r.get("triage_recorded_by"),
+                "vital_review_flags": evaluate_vital_review_flags(
+                    r.get("bp") or r.get("triage_bp"),
+                    r.get("temperature") or r.get("triage_temperature"),
+                ),
                 "referral_details": r.get("referral_details"),
             }
         )
@@ -5324,6 +5861,66 @@ def api_get_schedule_queue(
         },
         "counts": counts,
         "queue": serialized,
+    }
+
+
+@app.post(
+    "/api/schedules/{schedule_id}/queue/{patient_id}/triage",
+    tags=["Schedule Queue"],
+    summary="Record triage vital signs (BP, Temperature, Weight) for a queued patient",
+)
+def api_triage_schedule_patient(
+    payload: TriageVitalsRequest,
+    schedule_id: int = FastAPIPath(..., ge=1, le=MAX_DB_INT),
+    patient_id: int = FastAPIPath(..., ge=1, le=MAX_DB_INT),
+    current_user: Dict[str, Any] = Depends(require_api_user),
+):
+    schedule = query("SELECT id, status FROM schedules WHERE id = %s", (schedule_id,), one=True)
+    if not schedule:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Schedule not found.")
+    if schedule["status"] != "Active":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot record triage on a Cancelled schedule.")
+
+    att = query(
+        "SELECT id, status, checked_in_at FROM schedule_attendance WHERE schedule_id = %s AND patient_id = %s",
+        (schedule_id, patient_id),
+        one=True,
+    )
+    if not att:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient is not in this schedule's queue.")
+    if att["status"] == "Done":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Check-up is already Done; amend the visit record instead.")
+
+    ts = now_str()
+    next_status = "Waiting" if att["status"] in ("Scheduled", "Waiting") else att["status"]
+    checked_in = att["checked_in_at"] or ts
+    run(
+        """
+        UPDATE schedule_attendance
+        SET status = %s, checked_in_at = %s,
+            triage_bp = %s, triage_temperature = %s, triage_weight_kg = %s,
+            triage_recorded_by = %s, triage_recorded_at = %s
+        WHERE id = %s
+        """,
+        (next_status, checked_in, payload.bp, payload.temperature, payload.weight_kg, current_user["full_name"][:100], ts, att["id"]),
+    )
+    log_audit(
+        current_user,
+        "triage_recorded",
+        "schedule_attendance",
+        att["id"],
+        f"API triage vitals for patient #{patient_id} on schedule #{schedule_id}",
+    )
+    return {
+        "attendance_id": att["id"],
+        "schedule_id": schedule_id,
+        "patient_id": patient_id,
+        "status": next_status,
+        "triage_bp": payload.bp,
+        "triage_temperature": payload.temperature,
+        "triage_weight_kg": payload.weight_kg,
+        "triage_recorded_by": current_user["full_name"],
+        "vital_review_flags": evaluate_vital_review_flags(payload.bp, payload.temperature),
     }
 
 
@@ -5367,9 +5964,12 @@ def api_complete_schedule_checkup(
         disposition=payload.disposition,
         follow_up_date=payload.follow_up_date.isoformat() if payload.follow_up_date else None,
         referral_details=payload.referral_details,
+        confirm_urgent_discharge=payload.confirm_urgent_discharge,
     )
     if not ok:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=msg)
+    eff_bp = payload.bp or att.get("triage_bp")
+    eff_temp = payload.temperature or att.get("triage_temperature")
     log_audit(
         current_user,
         "checkup_completed",
@@ -5409,7 +6009,7 @@ def api_complete_schedule_checkup(
         "completed_by": current_user["full_name"],
         "summary_email_queued": summary_email_queued,
         "referral_details": payload.referral_details,
-        "vital_review_flags": evaluate_vital_review_flags(payload.bp, payload.temperature),
+        "vital_review_flags": evaluate_vital_review_flags(eff_bp, eff_temp),
         "message": msg,
     }
 

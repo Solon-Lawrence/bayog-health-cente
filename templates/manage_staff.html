@@ -27,9 +27,10 @@
     <form method="post" action="/admin/staff" style="margin:0; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="action" value="generate_code">
-      <select name="role" style="margin:0; width:170px;" aria-label="Role for new code">
+      <select name="role" style="margin:0; width:178px;" aria-label="Role for new code">
         <option value="BHW">BHW (Front Desk)</option>
         <option value="Nurse">Nurse (Clinical)</option>
+        <option value="Doctor">Doctor (Clinical)</option>
         <option value="Admin">Admin (Full Access)</option>
       </select>
       <button type="submit">+ Generate New Code</button>
@@ -44,7 +45,7 @@
       <tr>
         <td><strong>{{ c.code }}</strong></td>
         <td>
-          <span class="badge {{ 'badge-purple' if c.role == 'Admin' else ('badge-green' if c.role == 'Nurse' else 'badge-blue') }}">
+          <span class="badge {{ 'badge-purple' if c.role == 'Admin' else ('badge-green' if c.role in ('Doctor', 'Nurse') else 'badge-blue') }}">
             {{ c.role }}
           </span>
         </td>
@@ -81,7 +82,7 @@
           <td>{{ u.email or '—' }}</td>
           <td>{{ u.phone or '—' }}</td>
           <td>
-            <span class="badge {{ 'badge-purple' if u.role == 'Admin' else ('badge-green' if u.role == 'Nurse' else 'badge-blue') }}">{{ u.role }}</span>
+            <span class="badge {{ 'badge-purple' if u.role == 'Admin' else ('badge-green' if u.role in ('Doctor', 'Nurse') else 'badge-blue') }}">{{ u.role }}</span>
           </td>
           <td style="white-space:nowrap;">
             {% if u.id != session.get('user_id') %}
@@ -162,18 +163,18 @@
 <!-- Role Permissions Reference -->
 <div class="card">
   <h3 style="margin-top:0; color:#123d32;">Role Permissions Overview</h3>
-  <div class="grid-3" style="font-size:13px;">
+  <div class="grid-2" style="font-size:13px;">
     <div style="background:#f7f3fc; border:1px solid #dfd0f7; border-radius:8px; padding:12px;">
       <span class="badge badge-purple" style="margin-bottom:6px;">Admin</span>
-      <p style="margin:4px 0 0; color:#444;">Full access: manage staff &amp; role codes, cancel schedules, bulk import/export CSV/Excel, plus all Nurse &amp; BHW capabilities.</p>
+      <p style="margin:4px 0 0; color:#444;">Full access: manage staff &amp; role codes, cancel schedules, bulk import/export CSV/Excel, plus all Doctor, Nurse &amp; BHW capabilities.</p>
     </div>
     <div style="background:#eef8f3; border:1px solid #c3e6d4; border-radius:8px; padding:12px;">
-      <span class="badge badge-green" style="margin-bottom:6px;">Nurse (Clinical)</span>
-      <p style="margin:4px 0 0; color:#444;">Record walk-in visits, complete check-ups (vitals, diagnosis, treatment, follow-up), edit clinical profiles/allergies, create &amp; edit schedules, plus all BHW capabilities.</p>
+      <span class="badge badge-green" style="margin-bottom:6px;">Doctor / Nurse (Clinical)</span>
+      <p style="margin:4px 0 0; color:#444;">Record &amp; amend clinical visits, complete check-ups (vitals, diagnosis, treatment, disposition, follow-up), edit patient details &amp; allergies, create &amp; edit schedules, plus all BHW capabilities.</p>
     </div>
     <div style="background:#eef6fc; border:1px solid #c6dff5; border-radius:8px; padding:12px;">
-      <span class="badge badge-blue" style="margin-bottom:6px;">BHW (Front Desk)</span>
-      <p style="margin:4px 0 0; color:#444;">Verify/reject pending residents, manage households, prepare/email/print notices, add patients to queue, check in arriving patients, mark No-Show, and send follow-up reminders.</p>
+      <span class="badge badge-blue" style="margin-bottom:6px;">BHW (Front Desk &amp; Triage)</span>
+      <p style="margin:4px 0 0; color:#444;">Verify/reject pending residents, manage households, prepare/email/print notices, add patients to queue, check in arriving patients, record Triage Vitals, mark No-Show, and send follow-up reminders.</p>
     </div>
   </div>
 </div>

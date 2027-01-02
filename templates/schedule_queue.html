@@ -1,140 +1,146 @@
 {% extends "base.html" %}
 {% block body %}
-<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;">
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
   <div>
-    <h1 style="margin:0 0 4px 0; font-size:30px; font-weight:600; color:#1b7a65;">Check-Up Queue: {{ schedule.service }}</h1>
-    <p style="margin:0; color:#666; font-size:14px;">
+    <h1 style="margin:0 0 2px 0; font-size:25px; font-weight:600; color:#1b7a65;">Check-Up Queue: {{ schedule.service }}</h1>
+    <p style="margin:0; color:#555; font-size:13.2px;">
       <strong>{{ schedule.doctor }}</strong> &nbsp;|&nbsp; {{ schedule.sched_date|longdate }} at {{ schedule.sched_time|t12 }} &nbsp;|&nbsp; {{ schedule.place }}
       &nbsp;<span class="badge {{ 'badge-green' if schedule.status == 'Active' else 'badge-red' }}">{{ schedule.status }}</span>
     </p>
   </div>
   <div style="display:flex; gap:8px;">
-    <a href="/notices?schedule={{ schedule.id }}" class="btn btn-outline">Open Notices</a>
-    <a href="/schedules" class="btn btn-gray">← Back to Schedules</a>
+    <a href="/notices?schedule={{ schedule.id }}" class="btn btn-sm btn-outline">Open Notices</a>
+    <a href="/schedules" class="btn btn-sm btn-gray">← Back to Schedules</a>
   </div>
 </div>
 
-<!-- Live Summary Cards -->
-<div class="stats" style="margin-bottom:20px;">
-  <div class="stat"><div class="num">{{ counts.total }}</div>Total Queued</div>
+<!-- Compact Single-Row KPI Bar (Keeps Queue Table Above the Fold on 1366x768) -->
+<div class="kpi-bar" aria-label="Queue summary counters">
+  <span class="kpi-chip"><strong>{{ counts.total }}</strong> Total Queued</span>
   {% if counts.max_slots %}
-    <div class="stat" style="border-top:4px solid {{ '#c92a2a' if counts.remaining_slots == 0 else '#1b7a65' }};">
-      <div class="num" style="color:{{ '#c92a2a' if counts.remaining_slots == 0 else '#1b7a65' }};">{{ counts.remaining_slots }}</div>
+    <span class="kpi-chip" style="border-color:{{ '#e08b8b' if counts.remaining_slots == 0 else '#a9dec2' }};">
+      <strong style="color:{{ '#c92a2a' if counts.remaining_slots == 0 else '#1b7a65' }};">{{ counts.remaining_slots }}</strong>
       Remaining Slots (of {{ counts.max_slots }})
-    </div>
+    </span>
   {% endif %}
-  <div class="stat stat-warn"><div class="num">{{ counts.scheduled }}</div>Scheduled</div>
-  <div class="stat" style="border-top:4px solid #1f6fb2;"><div class="num" style="color:#1f6fb2;">{{ counts.waiting }}</div>Waiting (Checked In)</div>
-  <div class="stat stat-done"><div class="num">{{ counts.done }}</div>Done (Completed)</div>
-  <div class="stat" style="border-top:4px solid #d9534f;"><div class="num" style="color:#b52b27;">{{ counts.no_show }}</div>No-Show</div>
+  <span class="kpi-chip" style="border-color:#b2d4f2;"><strong style="color:#1c64a3;">{{ counts.waiting }}</strong> Waiting (Priority Sorted)</span>
+  <span class="kpi-chip" style="border-color:#ebd082;"><strong style="color:#b86e00;">{{ counts.scheduled }}</strong> Scheduled</span>
+  <span class="kpi-chip" style="border-color:#a9dec2;"><strong style="color:#1b7a65;">{{ counts.done }}</strong> Done</span>
+  <span class="kpi-chip" style="border-color:#f3b5b5;"><strong style="color:#b52b27;">{{ counts.no_show }}</strong> No-Show</span>
 </div>
 
 {% if schedule.status != 'Active' %}
-  <div class="error">
+  <div class="error" style="margin-bottom:12px;">
     This schedule has been <strong>Cancelled</strong>. Queue additions and check-up completions are disabled; existing records remain visible for audit.
   </div>
 {% else %}
-{% if counts.max_slots and counts.remaining_slots == 0 %}
-  <div class="allergy-banner-unknown" role="alert">
-    <strong>⚠ Queue Capacity Reached ({{ counts.total }} / {{ counts.max_slots }} slots filled):</strong>
-    No additional patients can be queued unless Admin/Nurse increases slot capacity in Schedules.
-  </div>
-{% endif %}
-<!-- Populate Queue Controls -->
-<div style="display:flex; gap:18px; flex-wrap:wrap; margin-bottom:20px;">
-  <div class="card" style="flex:1; min-width:300px; margin-bottom:0;">
-    <h3 style="margin-top:0; font-size:16px;">1. Add Verified Patients by Purok</h3>
-    <p style="margin:0 0 10px; font-size:12.5px; color:#666;">Bulk-adds Verified residents from the selected Purok, skipping patients already queued.</p>
-    <form method="POST" action="/schedules/{{ schedule.id }}/queue/add-purok" style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <select name="purok" style="margin:0; flex:1; min-width:190px;">
-        <option value="ALL">All Puroks (Brgy. Bayog)</option>
-        {% for p in purok_options %}
-          <option value="{{ p }}">{{ p }}</option>
-        {% endfor %}
-      </select>
-      <button type="submit">Add to Queue</button>
-    </form>
-  </div>
+  {% if is_future_schedule %}
+    <div style="background:#eef6fc; color:#124578; border-left:4px solid #1c64a3; padding:9px 14px; border-radius:8px; margin-bottom:12px; font-size:13px;">
+      <strong>Future-Dated Schedule ({{ schedule.sched_date }}):</strong> Patients can be queued in advance, while check-up completion (<em>Mark as Done</em>) unlocks on the scheduled service date.
+    </div>
+  {% endif %}
 
-  <div class="card" style="flex:1.2; min-width:320px; margin-bottom:0;">
-    <h3 style="margin-top:0; font-size:16px;">2. Add Single Walk-In Verified Patient</h3>
-    <p style="margin:0 0 10px; font-size:12.5px; color:#666;">Type to filter Verified patients not yet queued for this service.</p>
-    <form method="POST" action="/schedules/{{ schedule.id }}/queue/add-patient" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="text" id="walkinSearch" maxlength="100" placeholder="Filter patient name..." style="margin:0; width:170px;" oninput="filterWalkinOptions()">
-      <select name="patient_id" id="walkinSelect" style="margin:0; flex:1; min-width:210px;" required>
-        <option value="">-- Select Verified Patient ({{ available_patients|length }} available) --</option>
-        {% for p in available_patients %}
-          <option value="{{ p.id }}" data-name="{{ (p.full_name ~ ' ' ~ (p.address or ''))|lower }}">
-            {{ p.full_name }} — {{ p.address or 'Brgy. Bayog' }} ({{ p.priority_group or 'General' }})
-          </option>
-        {% endfor %}
-      </select>
-      <button type="submit">Add Walk-In</button>
-    </form>
-  </div>
-</div>
+  {% if counts.max_slots and counts.remaining_slots == 0 %}
+    <div class="allergy-banner-unknown" role="alert" style="padding:10px 14px; margin-bottom:12px;">
+      <strong>⚠ Queue Capacity Reached ({{ counts.total }} / {{ counts.max_slots }} slots filled):</strong>
+      No additional patients can be queued unless a clinical staff member increases slot capacity in Schedules.
+    </div>
+  {% else %}
+    <!-- Collapsible Add-to-Queue Drawer (Open by default when queue is empty, compact when populated) -->
+    <details class="card queue-add-drawer" {{ 'open' if rows|length == 0 }}>
+      <summary>
+        <span>+ Add Verified Patients to Queue (By Purok or Single Walk-In)</span>
+        <span style="font-size:12px; font-weight:500; color:#52615d;">{{ available_patients|length }} verified patient(s) available ▾</span>
+      </summary>
+      <div style="display:flex; gap:14px; flex-wrap:wrap; margin-top:11px; padding-top:10px; border-top:1px solid #e3ece9;">
+        <form method="POST" action="/schedules/{{ schedule.id }}/queue/add-purok" style="flex:1; min-width:260px; display:flex; gap:8px; align-items:center; margin:0;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <select name="purok" aria-label="Select Purok to bulk add" style="margin:0; flex:1; padding:7px 10px; font-size:13.5px;">
+            <option value="ALL">All Puroks (Brgy. Bayog)</option>
+            {% for p in purok_options %}
+              <option value="{{ p }}">{{ p }}</option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="btn-sm">Add Purok</button>
+        </form>
+
+        <form method="POST" action="/schedules/{{ schedule.id }}/queue/add-patient" style="flex:1.5; min-width:320px; display:flex; gap:8px; align-items:center; margin:0;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="text" id="walkinSearch" maxlength="100" placeholder="Filter name..." aria-label="Filter walk-in patient" style="margin:0; width:145px; padding:7px 10px; font-size:13.5px;" oninput="filterWalkinOptions()">
+          <select name="patient_id" id="walkinSelect" aria-label="Select walk-in verified patient" style="margin:0; flex:1; min-width:180px; padding:7px 10px; font-size:13.5px;" required>
+            <option value="">-- Select Walk-In ({{ available_patients|length }} available) --</option>
+            {% for p in available_patients %}
+              <option value="{{ p.id }}" data-name="{{ (p.full_name ~ ' ' ~ (p.address or ''))|lower }}">
+                {{ p.full_name }} — {{ p.address or 'Brgy. Bayog' }} ({{ p.priority_group or 'General' }})
+              </option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="btn-sm">Add Walk-In</button>
+        </form>
+      </div>
+    </details>
+  {% endif %}
 {% endif %}
 
 <!-- Queue Table -->
-<div class="card">
-  <h3 style="margin-top:0;">Queued Patients ({{ rows|length }})</h3>
-  <div style="overflow-x:auto;">
-    <table>
+<div class="card" style="padding:16px 18px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+    <h3 style="margin:0; font-size:16.5px;">Patient Check-Up Queue ({{ rows|length }})</h3>
+    <span style="font-size:12px; color:#52615d;">Active <strong>Waiting</strong> patients sort Priority Groups ahead of General in arrival order.</span>
+  </div>
+  <div class="table-wrap">
+    <table class="queue-table">
       <tr>
-        <th style="width:70px;">Queue #</th>
-        <th>Patient Name</th>
+        <th style="width:58px;">#</th>
+        <th>Patient &amp; Purok</th>
         <th>Age / Sex</th>
-        <th>Purok / Address</th>
         <th>Priority &amp; Allergies</th>
-        <th>Status</th>
+        <th>Status &amp; Triage / Vitals</th>
         <th>Actions</th>
       </tr>
       {% for r in rows %}
+        {% set eff_bp = r.bp or r.triage_bp %}
+        {% set eff_temp = r.temperature or r.triage_temperature %}
+        {% set eff_wt = r.weight_kg or r.triage_weight_kg %}
+        {% set pg = r.priority_group or 'General' %}
         <tr>
           <td>
-            <strong style="font-size:15px; color:#123d32;">#{{ '%02d'|format(r.queue_no or loop.index) }}</strong>
+            <strong style="font-size:14.5px; color:#123d32;">#{{ '%02d'|format(r.queue_no or loop.index) }}</strong>
           </td>
           <td>
             <a href="/patients/{{ r.patient_id }}" style="color:#1b7a65; font-weight:600; text-decoration:none;">{{ r.full_name }}</a>
+            <div style="font-size:12px; color:#52615d;">{{ r.address or '—' }}</div>
             {% if r.completed_by %}
-              <div style="font-size:11.5px; color:#666;">Completed by {{ r.completed_by }}</div>
+              <div style="font-size:11px; color:#666;">Done by {{ r.completed_by }}</div>
+            {% elif r.triage_recorded_by and r.status == 'Waiting' %}
+              <div style="font-size:11px; color:#1c64a3;">Triaged by {{ r.triage_recorded_by }}</div>
             {% endif %}
           </td>
           <td style="white-space:nowrap;">
             {{ r.birthdate|age_label }}<br>
             <small style="color:#666;">{{ r.sex }}</small>
           </td>
-          <td>{{ r.address or '—' }}</td>
           <td>
-            <span class="badge {{ 'badge-purple' if (r.priority_group or 'General') != 'General' else 'badge-gray' }}">
-              {{ r.priority_group or 'General' }}
-            </span>
+            <div style="display:flex; gap:4px; flex-wrap:wrap; align-items:center;">
+              <span class="badge {{ 'badge-purple' if pg != 'General' else 'badge-gray' }}">{{ pg }}</span>
+              {% if r.status == 'Waiting' and pg != 'General' %}
+                <span class="badge badge-blue" title="Priority Lane ahead of General waiting patients">★ Priority Lane</span>
+              {% endif %}
+            </div>
             {% set ra_state = r.allergies|allergy_state %}
-            <div style="margin-top:5px;">
+            <div style="margin-top:4px;">
               {% if ra_state == 'documented' %}
                 <span class="allergy-tag">⚠ Allergy Alert: {{ r.allergies }}</span>
               {% elif ra_state == 'nka' %}
                 <span class="allergy-tag-nka">✓ No Known Allergies</span>
               {% else %}
-                <span class="allergy-tag-unknown">⚠ Allergies: Unknown</span>
+                <span class="allergy-tag-unknown">Allergies: Unknown</span>
               {% endif %}
             </div>
           </td>
           <td>
             {% if r.status == 'Done' %}
               <span class="badge badge-green">✓ Done</span>
-              {% set q_flags = r|vital_flags %}
-              {% for qf in q_flags %}
-                <div style="margin-top:4px;">
-                  <span class="badge {{ 'badge-red' if qf.level == 'danger' else 'badge-amber' }}" title="{{ qf.note }}">⚠ {{ qf.label }}</span>
-                  <div style="font-size:11px; color:#7c1922; font-weight:600;">{{ qf.note }}</div>
-                </div>
-              {% endfor %}
-              {% if r.referral_details %}
-                <div style="font-size:11.5px; color:#7c1922; margin-top:4px;"><strong>Referral:</strong> {{ r.referral_details }}</div>
-              {% endif %}
             {% elif r.status == 'Waiting' %}
               <span class="badge badge-blue">● Waiting</span>
             {% elif r.status == 'No-Show' %}
@@ -142,50 +148,131 @@
             {% else %}
               <span class="badge badge-amber">⏳ Scheduled</span>
             {% endif %}
-          </td>
-          <td style="white-space:nowrap;">
-            {% if r.status == 'Done' %}
-              <a href="/schedules/{{ schedule.id }}/queue/{{ r.id }}/slip" target="_blank" class="btn btn-sm btn-outline">Print Slip</a>
-              <a href="/patients/{{ r.patient_id }}" class="btn btn-sm btn-gray">Visit Log</a>
-            {% elif schedule.status == 'Active' %}
-              {% if r.status != 'Waiting' %}
-                <form method="POST" action="/schedules/{{ schedule.id }}/queue/{{ r.id }}/checkin" style="display:inline;">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                  <button type="submit" class="btn-sm btn-blue" data-loading-text="Checking In…">Check In</button>
-                </form>
-              {% endif %}
-              {% if is_clinical_user %}
-                <button type="button" class="btn-sm"
-                        data-att-id="{{ r.id }}"
-                        data-name="{{ r.full_name }}"
-                        data-age-sex="{{ r.birthdate|age_label }} • {{ r.sex }}"
-                        data-allergies="{{ r.allergies or '' }}"
-                        data-allergy-state="{{ r.allergies|allergy_state }}"
-                        data-priority="{{ r.priority_group or 'General' }}"
-                        onclick="openCompleteModal(this)">
-                  Mark as Done
-                </button>
-              {% endif %}
-              {% if r.status != 'No-Show' %}
-                <form method="POST" action="/schedules/{{ schedule.id }}/queue/{{ r.id }}/noshow" style="display:inline;"
-                      data-confirm-name="{{ r.full_name }}" onsubmit="return confirmNoShow(this);">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                  <button type="submit" class="btn-sm btn-red">No-Show</button>
-                </form>
-              {% endif %}
-            {% else %}
-              <a href="/patients/{{ r.patient_id }}" class="btn btn-sm btn-gray">View</a>
+
+            {% if eff_bp or eff_temp or eff_wt %}
+              <div style="font-size:11.8px; color:#24332f; margin-top:4px;">
+                {% if eff_bp %}<span>BP: <strong>{{ eff_bp }}</strong></span>{% endif %}
+                {% if eff_temp %}<span style="margin-left:5px;">T: <strong>{{ eff_temp }}°C</strong></span>{% endif %}
+                {% if eff_wt %}<span style="margin-left:5px;">Wt: <strong>{{ eff_wt }}kg</strong></span>{% endif %}
+              </div>
             {% endif %}
+
+            {% set q_flags = r|vital_flags %}
+            {% for qf in q_flags %}
+              <div style="margin-top:4px;">
+                <span class="badge {{ 'badge-urgent' if qf.tier == 'urgent' else ('badge-red' if qf.level == 'danger' else 'badge-amber') }}" title="{{ qf.note }}">
+                  ⚠ {{ qf.label }}
+                </span>
+                <div style="font-size:10.8px; color:#7c1922; font-weight:600;">{{ qf.note }}</div>
+              </div>
+            {% endfor %}
+            {% if r.referral_details %}
+              <div style="font-size:11.5px; color:#7c1922; margin-top:3px;"><strong>Referral:</strong> {{ r.referral_details }}</div>
+            {% endif %}
+          </td>
+          <td>
+            <div class="queue-actions">
+              {% if r.status == 'Done' %}
+                <a href="/schedules/{{ schedule.id }}/queue/{{ r.id }}/slip" target="_blank" class="btn btn-xs btn-outline">Print Slip</a>
+                <a href="/patients/{{ r.patient_id }}" class="btn btn-xs btn-gray">Visit Log</a>
+              {% elif schedule.status == 'Active' %}
+                {% if r.status != 'Waiting' %}
+                  <form method="POST" action="/schedules/{{ schedule.id }}/queue/{{ r.id }}/checkin" style="margin:0;">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit" class="btn-xs btn-blue" data-loading-text="…">Check In</button>
+                  </form>
+                {% else %}
+                  <button type="button" class="btn-xs btn-outline"
+                          data-att-id="{{ r.id }}"
+                          data-name="{{ r.full_name }}"
+                          data-bp="{{ r.triage_bp or '' }}"
+                          data-temp="{{ r.triage_temperature or '' }}"
+                          data-weight="{{ r.triage_weight_kg or '' }}"
+                          onclick="openTriageModal(this)">
+                    {{ 'Edit Triage' if (r.triage_bp or r.triage_temperature or r.triage_weight_kg) else 'Triage' }}
+                  </button>
+                {% endif %}
+                {% if is_clinical_user %}
+                  {% if is_future_schedule %}
+                    <button type="button" class="btn-xs btn-gray" disabled title="Check-ups can only be completed on or after {{ schedule.sched_date }}">
+                      Mark as Done
+                    </button>
+                  {% else %}
+                    <button type="button" class="btn-xs"
+                            data-att-id="{{ r.id }}"
+                            data-name="{{ r.full_name }}"
+                            data-age-sex="{{ r.birthdate|age_label }} • {{ r.sex }}"
+                            data-allergies="{{ r.allergies or '' }}"
+                            data-allergy-state="{{ r.allergies|allergy_state }}"
+                            data-priority="{{ pg }}"
+                            data-triage-bp="{{ r.triage_bp or '' }}"
+                            data-triage-temp="{{ r.triage_temperature or '' }}"
+                            data-triage-weight="{{ r.triage_weight_kg or '' }}"
+                            onclick="openCompleteModal(this)">
+                      Mark as Done
+                    </button>
+                  {% endif %}
+                {% endif %}
+                {% if r.status != 'No-Show' %}
+                  <form method="POST" action="/schedules/{{ schedule.id }}/queue/{{ r.id }}/noshow" style="margin:0;"
+                        data-confirm-name="{{ r.full_name }}" onsubmit="return confirmNoShow(this);">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit" class="btn-xs btn-red">No-Show</button>
+                  </form>
+                {% endif %}
+              {% else %}
+                <a href="/patients/{{ r.patient_id }}" class="btn btn-xs btn-gray">View</a>
+              {% endif %}
+            </div>
           </td>
         </tr>
       {% else %}
         <tr>
-          <td colspan="7" style="text-align:center; color:#666; padding:22px;">
-            No patients queued yet. Use <strong>Add Verified Patients by Purok</strong> or <strong>Add Walk-In</strong> above.
+          <td colspan="6" style="text-align:center; color:#666; padding:20px;">
+            No patients queued yet. Use <strong>+ Add Verified Patients to Queue</strong> above.
           </td>
         </tr>
       {% endfor %}
     </table>
+  </div>
+</div>
+
+<!-- Lightweight Triage Vitals Modal (BHW / Nurse / Doctor / Admin) -->
+<div id="triageModal" class="modal-backdrop">
+  <div class="modal-box" style="max-width:460px;">
+    <div class="modal-header">
+      <h3>Record Triage Vital Signs</h3>
+      <button type="button" class="modal-close" onclick="closeTriageModal()">×</button>
+    </div>
+    <p style="margin:0 0 10px; font-size:13.5px;">
+      Waiting Patient: <strong id="triagePatientName" style="color:#123d32;"></strong>
+    </p>
+    <p style="margin:0 0 12px; font-size:12px; color:#52615d;">
+      Triage vitals display live clinical flags in the queue and automatically prefill when the Doctor/Nurse opens <em>Mark as Done</em>.
+    </p>
+    <div id="triageModalError" class="error" style="display:none; padding:9px 12px; margin-bottom:12px;"></div>
+    <form id="triageForm" method="POST" action="">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="grid-3">
+        <div>
+          <label for="t_bp">BP (SYS/DIA)</label>
+          <input type="text" id="t_bp" name="bp" maxlength="7" placeholder="120/80" oninput="updateTriageVitalFlags()">
+        </div>
+        <div>
+          <label for="t_temp">Temp (°C)</label>
+          <input type="number" id="t_temp" name="temperature" step="0.1" min="30.0" max="45.0" placeholder="36.8" oninput="updateTriageVitalFlags()">
+        </div>
+        <div>
+          <label for="t_weight">Weight (kg)</label>
+          <input type="number" id="t_weight" name="weight_kg" step="0.1" min="0.5" max="300.0" placeholder="62.5">
+        </div>
+      </div>
+      <div id="triageVitalAlert" class="allergy-banner-unknown" role="alert" style="display:none; padding:9px 12px; margin-bottom:12px; font-size:12.5px;"></div>
+      <div style="display:flex; gap:10px; justify-content:flex-end;">
+        <button type="button" class="btn-gray" onclick="closeTriageModal()">Cancel</button>
+        <button type="submit" data-loading-text="Saving Triage…">Save Triage Vitals</button>
+      </div>
+    </form>
   </div>
 </div>
 
@@ -197,33 +284,37 @@
       <button type="button" class="modal-close" onclick="closeCompleteModal()">×</button>
     </div>
 
-    <div style="margin-bottom:12px; font-size:14px; display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
+    <div style="margin-bottom:10px; font-size:14px; display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
       <span>Patient: <strong id="modalPatientName" style="color:#123d32; font-size:15.5px;"></strong></span>
       <span id="modalAgeSexBadge" class="badge badge-gray"></span>
       <span id="modalPriorityBadge" class="badge badge-purple"></span>
     </div>
 
-    <div id="modalAllergyAlert" class="allergy-banner" role="alert" style="display:none; padding:11px 14px; margin-bottom:14px;">
+    <div id="modalAllergyAlert" class="allergy-banner" role="alert" style="display:none; padding:11px 14px; margin-bottom:12px;">
       <strong>⚠ ALLERGY ALERT:</strong> <span id="modalAllergyText"></span>
       <div style="font-size:12px; margin-top:3px;">Verify before prescribing medication, vaccines, or dental anesthesia.</div>
     </div>
-    <div id="modalAllergyUnknown" class="allergy-banner-unknown" role="alert" style="display:none; padding:10px 14px; margin-bottom:14px;">
-      <strong>⚠ ALLERGIES: UNKNOWN (NOT YET DOCUMENTED)</strong>
+    <div id="modalAllergyUnknown" class="allergy-banner-muted" role="status" style="display:none; padding:9px 14px; margin-bottom:12px;">
+      <strong>ALLERGIES: UNKNOWN (NOT YET DOCUMENTED)</strong>
       <div style="font-size:12px; margin-top:2px;">Ask the patient about drug/food/vaccine allergies before administering treatment.</div>
     </div>
-    <div id="modalAllergyNka" class="allergy-banner-nka" role="status" style="display:none; padding:9px 14px; margin-bottom:14px;">
+    <div id="modalAllergyNka" class="allergy-banner-nka" role="status" style="display:none; padding:9px 14px; margin-bottom:12px;">
       <strong>✓ ALLERGIES: NO KNOWN ALLERGIES (NKA)</strong>
     </div>
 
-    <form id="completeForm" method="POST" action="">
+    <div id="modalValidationError" class="error" role="alert" style="display:none; padding:10px 14px; margin-bottom:12px;"></div>
+
+    <form id="completeForm" method="POST" action="" novalidate>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" id="m_confirm_urgent" name="confirm_urgent_discharge" value="">
+
       <label for="m_provider">Attending Provider</label>
       <input type="text" id="m_provider" name="attending_provider" value="{{ schedule.doctor }}" minlength="2" maxlength="100" required>
 
       <div class="grid-3">
         <div>
           <label for="m_bp">Blood Pressure (BP)</label>
-          <input type="text" id="m_bp" name="bp" maxlength="7" pattern="[0-9]{2,3}/[0-9]{2,3}" title="Blood pressure in SYS/DIA format, e.g. 120/80 (Systolic 50-260, Diastolic 30-160)" placeholder="e.g. 120/80" oninput="updateModalVitalFlags()">
+          <input type="text" id="m_bp" name="bp" maxlength="7" placeholder="e.g. 120/80" oninput="updateModalVitalFlags()">
         </div>
         <div>
           <label for="m_temp">Temperature (°C)</label>
@@ -244,8 +335,9 @@
 
       <div class="grid-2">
         <div>
-          <label for="m_disposition">Disposition</label>
-          <select id="m_disposition" name="disposition">
+          <label for="m_disposition">Disposition <span style="color:#d9534f;">*</span></label>
+          <select id="m_disposition" name="disposition" onchange="updateUrgentDispositionNotice()" required>
+            <option value="">-- Select Disposition (Required) --</option>
             {% for d in dispositions %}
               <option value="{{ d }}">{{ d }}</option>
             {% endfor %}
@@ -255,6 +347,10 @@
           <label for="m_followup">Follow-Up Date (Optional)</label>
           <input type="date" id="m_followup" name="follow_up_date" min="{{ today_iso }}">
         </div>
+      </div>
+
+      <div id="modalUrgentDischargeWarn" class="vital-banner-urgent" role="alert" style="display:none;">
+        <strong>🚨 Urgent Vital Sign Safeguard:</strong> You selected <em>Treated &amp; Discharged</em> while an <strong>Urgent Clinical Review</strong> vital alert is present. Consider <em>For Follow-Up</em> or <em>Referred to Hospital/RHU</em>, or confirm clinical discharge on submit.
       </div>
 
       <label for="m_referral">Referral Destination / Reason (Optional)</label>
@@ -281,10 +377,14 @@
 
 <script>
   var defaultDoctor = {{ schedule.doctor|tojson }};
+  var reopenModalData = {{ reopen_modal|tojson }};
+  var currentModalHasUrgent = false;
 
   function filterWalkinOptions() {
-    var q = document.getElementById("walkinSearch").value.trim().toLowerCase();
+    var s = document.getElementById("walkinSearch");
     var sel = document.getElementById("walkinSelect");
+    if (!s || !sel) return;
+    var q = s.value.trim().toLowerCase();
     for (var i = 1; i < sel.options.length; i++) {
       var opt = sel.options[i];
       var txt = opt.getAttribute("data-name") || opt.textContent.toLowerCase();
@@ -300,6 +400,119 @@
     return confirm("Mark " + name + " as No-Show?");
   }
 
+  function validateVitalInputs(bpVal, tempVal, wtVal) {
+    if (bpVal) {
+      var m = bpVal.match(/^(\d{2,3})\s*\/\s*(\d{2,3})$/);
+      if (!m) return "Blood pressure must be in SYS/DIA format (e.g. 120/80).";
+      var sys = parseInt(m[1], 10), dia = parseInt(m[2], 10);
+      if (sys < 50 || sys > 260) return "Systolic blood pressure must be between 50 and 260 mmHg.";
+      if (dia < 30 || dia > 160) return "Diastolic blood pressure must be between 30 and 160 mmHg.";
+      if (sys <= dia) return "Systolic blood pressure (" + sys + ") must be greater than diastolic (" + dia + ").";
+    }
+    if (tempVal) {
+      if (!/^\d{1,2}(\.\d{1,2})?$/.test(tempVal)) return "Temperature must be a valid decimal between 30.0 and 45.0 °C.";
+      var t = parseFloat(tempVal);
+      if (isNaN(t) || t < 30.0 || t > 45.0) return "Temperature must be between 30.0 and 45.0 °C.";
+    }
+    if (wtVal) {
+      if (!/^\d{1,3}(\.\d{1,2})?$/.test(wtVal)) return "Weight must be a valid number between 0.5 and 300.0 kg.";
+      var w = parseFloat(wtVal);
+      if (isNaN(w) || w < 0.5 || w > 300.0) return "Weight must be between 0.5 and 300.0 kg.";
+    }
+    return "";
+  }
+
+  function computeTwoTierFlags(bpVal, tempVal) {
+    var notes = [];
+    var urgent = false;
+    var m = (bpVal || "").trim().match(/^(\d{2,3})\s*\/\s*(\d{2,3})$/);
+    if (m) {
+      var sys = parseInt(m[1], 10), dia = parseInt(m[2], 10);
+      if (sys >= 50 && sys <= 260 && dia >= 30 && dia <= 160 && sys > dia) {
+        if (sys >= 180 || dia >= 120) {
+          urgent = true;
+          notes.push("🚨 URGENT CLINICAL REVIEW: Severely Elevated BP (" + sys + "/" + dia + ")");
+        } else if (sys < 80 || dia < 50) {
+          urgent = true;
+          notes.push("🚨 URGENT CLINICAL REVIEW: Severely Low BP (" + sys + "/" + dia + ")");
+        } else if (sys >= 140 || dia >= 90) {
+          notes.push("⚠ Attention Required: Review BP (Elevated: " + sys + "/" + dia + ")");
+        } else if (sys < 90 || dia < 60) {
+          notes.push("⚠ Attention Required: Review BP (Low: " + sys + "/" + dia + ")");
+        }
+      }
+    }
+    var t = parseFloat((tempVal || "").trim());
+    if (!isNaN(t) && t >= 30.0 && t <= 45.0) {
+      if (t >= 39.0) {
+        urgent = true;
+        notes.push("🚨 URGENT CLINICAL REVIEW: High Fever (" + t.toFixed(1) + " °C)");
+      } else if (t < 35.0) {
+        urgent = true;
+        notes.push("🚨 URGENT CLINICAL REVIEW: Severe Hypothermia (" + t.toFixed(1) + " °C)");
+      } else if (t >= 38.0) {
+        notes.push("⚠ Attention Required: Review Temp (Fever: " + t.toFixed(1) + " °C)");
+      } else if (t < 35.5) {
+        notes.push("⚠ Attention Required: Review Temp (Low: " + t.toFixed(1) + " °C)");
+      }
+    }
+    return { notes: notes, urgent: urgent };
+  }
+
+  function renderAlertBox(box, res) {
+    if (!box) return;
+    if (res.notes.length > 0) {
+      box.className = res.urgent ? "vital-banner-urgent" : "allergy-banner-unknown";
+      box.innerHTML = res.notes.join("<br>") + "<div style='font-size:12px; margin-top:3px; font-weight:600;'>" +
+        (res.urgent ? "Requires Immediate Healthcare Worker Review (non-diagnostic alert)." : "Requires Healthcare Worker Review (non-diagnostic alert).") + "</div>";
+      box.style.display = "block";
+    } else {
+      box.style.display = "none";
+      box.textContent = "";
+    }
+  }
+
+  function openTriageModal(btn) {
+    var attId = btn.getAttribute("data-att-id");
+    var form = document.getElementById("triageForm");
+    form.dataset.submitting = "";
+    form.querySelectorAll('button[type="submit"]').forEach(function (b) { b.disabled = false; b.classList.remove("is-loading"); });
+    form.action = "/schedules/{{ schedule.id }}/queue/" + attId + "/triage";
+    document.getElementById("triagePatientName").textContent = btn.getAttribute("data-name") || "";
+    document.getElementById("triageModalError").style.display = "none";
+    document.getElementById("t_bp").value = btn.getAttribute("data-bp") || "";
+    document.getElementById("t_temp").value = btn.getAttribute("data-temp") || "";
+    document.getElementById("t_weight").value = btn.getAttribute("data-weight") || "";
+    updateTriageVitalFlags();
+    document.getElementById("triageModal").classList.add("open");
+  }
+
+  function updateTriageVitalFlags() {
+    var res = computeTwoTierFlags(document.getElementById("t_bp").value, document.getElementById("t_temp").value);
+    renderAlertBox(document.getElementById("triageVitalAlert"), res);
+  }
+
+  function closeTriageModal() {
+    document.getElementById("triageModal").classList.remove("open");
+  }
+
+  function setModalAllergyState(allergyState, allergies) {
+    var alertBox = document.getElementById("modalAllergyAlert");
+    var unknownBox = document.getElementById("modalAllergyUnknown");
+    var nkaBox = document.getElementById("modalAllergyNka");
+    alertBox.style.display = "none";
+    unknownBox.style.display = "none";
+    nkaBox.style.display = "none";
+    if (allergyState === "documented") {
+      document.getElementById("modalAllergyText").textContent = allergies;
+      alertBox.style.display = "block";
+    } else if (allergyState === "nka") {
+      nkaBox.style.display = "block";
+    } else {
+      unknownBox.style.display = "block";
+    }
+  }
+
   function openCompleteModal(btn) {
     var attId = btn.getAttribute("data-att-id");
     var name = btn.getAttribute("data-name") || "";
@@ -311,34 +524,24 @@
     document.getElementById("modalPatientName").textContent = name;
     document.getElementById("modalAgeSexBadge").textContent = ageSex;
     document.getElementById("modalPriorityBadge").textContent = "Priority: " + priorityGroup;
+    setModalAllergyState(allergyState, allergies);
 
-    var alertBox = document.getElementById("modalAllergyAlert");
-    var unknownBox = document.getElementById("modalAllergyUnknown");
-    var nkaBox = document.getElementById("modalAllergyNka");
-    alertBox.style.display = "none";
-    unknownBox.style.display = "none";
-    nkaBox.style.display = "none";
-
-    if (allergyState === "documented") {
-      document.getElementById("modalAllergyText").textContent = allergies;
-      alertBox.style.display = "block";
-    } else if (allergyState === "nka") {
-      nkaBox.style.display = "block";
-    } else {
-      unknownBox.style.display = "block";
-    }
+    var errBox = document.getElementById("modalValidationError");
+    errBox.style.display = "none";
+    errBox.textContent = "";
 
     var form = document.getElementById("completeForm");
     form.dataset.submitting = "";
     form.querySelectorAll('button[type="submit"]').forEach(function (b) { b.disabled = false; b.classList.remove("is-loading"); });
     form.action = "/schedules/{{ schedule.id }}/queue/" + attId + "/complete";
+    document.getElementById("m_confirm_urgent").value = "";
     document.getElementById("m_provider").value = defaultDoctor;
-    document.getElementById("m_bp").value = "";
-    document.getElementById("m_temp").value = "";
-    document.getElementById("m_weight").value = "";
+    document.getElementById("m_bp").value = btn.getAttribute("data-triage-bp") || "";
+    document.getElementById("m_temp").value = btn.getAttribute("data-triage-temp") || "";
+    document.getElementById("m_weight").value = btn.getAttribute("data-triage-weight") || "";
     document.getElementById("m_diagnosis").value = "";
     document.getElementById("m_treatment").value = "";
-    document.getElementById("m_disposition").value = "Treated & Discharged";
+    document.getElementById("m_disposition").value = "";
     document.getElementById("m_followup").value = "";
     document.getElementById("m_referral").value = "";
     document.getElementById("m_send_email").checked = true;
@@ -347,36 +550,115 @@
     document.getElementById("completeModal").classList.add("open");
   }
 
+  function updateUrgentDispositionNotice() {
+    var warn = document.getElementById("modalUrgentDischargeWarn");
+    var disp = document.getElementById("m_disposition").value;
+    if (!warn) return;
+    warn.style.display = (currentModalHasUrgent && disp === "Treated & Discharged") ? "block" : "none";
+  }
+
   function updateModalVitalFlags() {
-    var box = document.getElementById("modalVitalAlert");
-    if (!box) return;
-    var bpVal = (document.getElementById("m_bp").value || "").trim();
-    var tempVal = (document.getElementById("m_temp").value || "").trim();
-    var notes = [];
-    var m = bpVal.match(/^(\d{2,3})\s*\/\s*(\d{2,3})$/);
-    if (m) {
-      var sys = parseInt(m[1], 10), dia = parseInt(m[2], 10);
-      if (sys >= 50 && sys <= 260 && dia >= 30 && dia <= 160 && sys > dia) {
-        if (sys >= 140 || dia >= 90) notes.push("⚠ Attention Required: Review BP (Elevated: " + sys + "/" + dia + ")");
-        else if (sys < 90 || dia < 60) notes.push("⚠ Attention Required: Review BP (Low: " + sys + "/" + dia + ")");
-      }
-    }
-    var t = parseFloat(tempVal);
-    if (!isNaN(t) && t >= 30.0 && t <= 45.0) {
-      if (t >= 38.0) notes.push("⚠ Attention Required: Review Temp (Fever: " + t.toFixed(1) + " °C)");
-      else if (t < 35.5) notes.push("⚠ Attention Required: Review Temp (Low: " + t.toFixed(1) + " °C)");
-    }
-    if (notes.length > 0) {
-      box.innerHTML = notes.join("<br>") + "<div style='font-size:12px; margin-top:3px; font-weight:600;'>Requires Healthcare Worker Review (non-diagnostic alert).</div>";
-      box.style.display = "block";
-    } else {
-      box.style.display = "none";
-      box.textContent = "";
-    }
+    var res = computeTwoTierFlags(document.getElementById("m_bp").value, document.getElementById("m_temp").value);
+    currentModalHasUrgent = res.urgent;
+    renderAlertBox(document.getElementById("modalVitalAlert"), res);
+    updateUrgentDispositionNotice();
   }
 
   function closeCompleteModal() {
     document.getElementById("completeModal").classList.remove("open");
   }
+
+  (function () {
+    var tf = document.getElementById("triageForm");
+    if (tf) {
+      tf.addEventListener("submit", function (e) {
+        var bp = (document.getElementById("t_bp").value || "").trim();
+        var tp = (document.getElementById("t_temp").value || "").trim();
+        var wt = (document.getElementById("t_weight").value || "").trim();
+        var errBox = document.getElementById("triageModalError");
+        var err = (!bp && !tp && !wt)
+          ? "Please enter at least one triage vital sign (BP, Temperature, or Weight)."
+          : validateVitalInputs(bp, tp, wt);
+        if (err) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          errBox.textContent = err;
+          errBox.style.display = "block";
+        }
+      });
+    }
+
+    var cf = document.getElementById("completeForm");
+    if (cf) {
+      cf.addEventListener("submit", function (e) {
+        var errBox = document.getElementById("modalValidationError");
+        var prov = (document.getElementById("m_provider").value || "").trim();
+        var bp = (document.getElementById("m_bp").value || "").trim();
+        var tp = (document.getElementById("m_temp").value || "").trim();
+        var wt = (document.getElementById("m_weight").value || "").trim();
+        var dx = (document.getElementById("m_diagnosis").value || "").trim();
+        var disp = (document.getElementById("m_disposition").value || "").trim();
+        var fup = (document.getElementById("m_followup").value || "").trim();
+
+        var err = "";
+        if (prov.length < 2) err = "Attending Provider is required (at least 2 characters).";
+        if (!err) err = validateVitalInputs(bp, tp, wt);
+        if (!err && !dx) err = "Findings / Diagnosis is required before marking the check-up as Done.";
+        if (!err && !disp) err = "Please explicitly select a patient Disposition.";
+        if (!err && fup && fup < "{{ today_iso }}") err = "Follow-up date cannot be in the past.";
+
+        if (err) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          errBox.textContent = err;
+          errBox.style.display = "block";
+          return;
+        }
+
+        var flags = computeTwoTierFlags(bp, tp);
+        if (flags.urgent && disp === "Treated & Discharged") {
+          var ok = confirm(
+            "URGENT CLINICAL REVIEW WARNING:\n\n" +
+            "This patient has an URGENT vital-sign alert (BP >= 180/120 or < 80/50, or Temp >= 39.0°C / < 35.0°C).\n\n" +
+            "Are you sure you want to mark them as 'Treated & Discharged' instead of 'For Follow-Up' or 'Referred to Hospital/RHU'?"
+          );
+          if (!ok) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            return;
+          }
+          document.getElementById("m_confirm_urgent").value = "1";
+        }
+      });
+    }
+
+    if (reopenModalData && reopenModalData.att_id) {
+      document.getElementById("modalPatientName").textContent = reopenModalData.name || "";
+      document.getElementById("modalAgeSexBadge").textContent = reopenModalData.age_sex || "";
+      document.getElementById("modalPriorityBadge").textContent = "Priority: " + (reopenModalData.priority || "General");
+      setModalAllergyState(reopenModalData.allergy_state || "unknown", reopenModalData.allergies || "");
+      var form = document.getElementById("completeForm");
+      form.action = "/schedules/{{ schedule.id }}/queue/" + reopenModalData.att_id + "/complete";
+      document.getElementById("m_provider").value = reopenModalData.attending_provider || defaultDoctor;
+      document.getElementById("m_bp").value = reopenModalData.bp || "";
+      document.getElementById("m_temp").value = reopenModalData.temperature || "";
+      document.getElementById("m_weight").value = reopenModalData.weight_kg || "";
+      document.getElementById("m_diagnosis").value = reopenModalData.diagnosis || "";
+      document.getElementById("m_treatment").value = reopenModalData.treatment || "";
+      document.getElementById("m_disposition").value = reopenModalData.disposition || "";
+      document.getElementById("m_referral").value = reopenModalData.referral_details || "";
+      document.getElementById("m_followup").value = reopenModalData.follow_up_date || "";
+      document.getElementById("m_confirm_urgent").value = reopenModalData.confirm_urgent_discharge ? "1" : "";
+      document.getElementById("m_send_email").checked = !!reopenModalData.send_summary_email;
+      document.getElementById("m_inc_details").checked = !!reopenModalData.include_clinical_details;
+      if (reopenModalData.error) {
+        var eb = document.getElementById("modalValidationError");
+        eb.textContent = reopenModalData.error;
+        eb.style.display = "block";
+      }
+      updateModalVitalFlags();
+      document.getElementById("completeModal").classList.add("open");
+    }
+  })();
 </script>
 {% endblock %}

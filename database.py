@@ -299,6 +299,7 @@ def _create_base_tables_mysql(conn) -> None:
           `follow_up_date` date DEFAULT NULL,
           `followup_reminded_at` datetime DEFAULT NULL,
           `referral_details` varchar(255) DEFAULT NULL,
+          `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
           PRIMARY KEY (`id`),
           KEY `patient_id` (`patient_id`),
           KEY `schedule_id` (`schedule_id`),
@@ -338,6 +339,11 @@ def _create_base_tables_mysql(conn) -> None:
           `completed_at` datetime DEFAULT NULL,
           `completed_by` varchar(100) DEFAULT NULL,
           `visit_id` int(11) DEFAULT NULL,
+          `triage_bp` varchar(20) DEFAULT NULL,
+          `triage_temperature` varchar(20) DEFAULT NULL,
+          `triage_weight_kg` varchar(20) DEFAULT NULL,
+          `triage_recorded_by` varchar(100) DEFAULT NULL,
+          `triage_recorded_at` datetime DEFAULT NULL,
           PRIMARY KEY (`id`),
           UNIQUE KEY `uniq_schedule_patient` (`schedule_id`,`patient_id`),
           KEY `idx_sa_schedule` (`schedule_id`),
@@ -471,6 +477,7 @@ def _create_base_tables_sqlite(conn) -> None:
           follow_up_date DATE DEFAULT NULL,
           followup_reminded_at DATETIME DEFAULT NULL,
           referral_details VARCHAR(255) DEFAULT NULL,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
           FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE,
           FOREIGN KEY (schedule_id) REFERENCES schedules(id) ON DELETE SET NULL
         )
@@ -504,6 +511,11 @@ def _create_base_tables_sqlite(conn) -> None:
           completed_at DATETIME DEFAULT NULL,
           completed_by VARCHAR(100) DEFAULT NULL,
           visit_id INTEGER DEFAULT NULL,
+          triage_bp VARCHAR(20) DEFAULT NULL,
+          triage_temperature VARCHAR(20) DEFAULT NULL,
+          triage_weight_kg VARCHAR(20) DEFAULT NULL,
+          triage_recorded_by VARCHAR(100) DEFAULT NULL,
+          triage_recorded_at DATETIME DEFAULT NULL,
           UNIQUE (schedule_id, patient_id),
           FOREIGN KEY (schedule_id) REFERENCES schedules(id) ON DELETE CASCADE,
           FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE,
@@ -578,9 +590,21 @@ def _run_migrations(conn) -> None:
         ("follow_up_date", "DATE DEFAULT NULL", "DATE DEFAULT NULL"),
         ("followup_reminded_at", "DATETIME DEFAULT NULL", "DATETIME DEFAULT NULL"),
         ("referral_details", "VARCHAR(255) DEFAULT NULL", "VARCHAR(255) DEFAULT NULL"),
+        ("created_at", "DATETIME DEFAULT CURRENT_TIMESTAMP", "DATETIME DEFAULT NULL"),
     ]
     for col, my_def, sq_def in visit_migrations:
         _add_column_if_missing(conn, "visits", col, my_def, sq_def)
+
+    # 2b. schedule_attendance triage columns
+    triage_migrations: List[Tuple[str, str, str]] = [
+        ("triage_bp", "VARCHAR(20) DEFAULT NULL", "VARCHAR(20) DEFAULT NULL"),
+        ("triage_temperature", "VARCHAR(20) DEFAULT NULL", "VARCHAR(20) DEFAULT NULL"),
+        ("triage_weight_kg", "VARCHAR(20) DEFAULT NULL", "VARCHAR(20) DEFAULT NULL"),
+        ("triage_recorded_by", "VARCHAR(100) DEFAULT NULL", "VARCHAR(100) DEFAULT NULL"),
+        ("triage_recorded_at", "DATETIME DEFAULT NULL", "DATETIME DEFAULT NULL"),
+    ]
+    for col, my_def, sq_def in triage_migrations:
+        _add_column_if_missing(conn, "schedule_attendance", col, my_def, sq_def)
 
     # 3. notices columns (preserve existing household_id FK intact)
     notice_migrations: List[Tuple[str, str, str]] = [
@@ -653,8 +677,20 @@ def _run_migrations(conn) -> None:
             pass
 
 
+DEFAULT_ADMIN_PASSWORD_HASH = "$2y$12$AiQEugISqLVAH/vFuWp3N.gZm5zgkQdq07VTT8TjF87Q/I0/BtXBG"
+_LEGACY_BROKEN_ADMIN_HASH = "$2y$10$UfGmDX8BKdlUurCliyRiqembDXdTVOZiWvjqwysnTF39lE7USKAwq"
+
+
 def _seed_defaults_if_empty() -> None:
-    # Only seed default Admin + initial sample records on an empty database
+    from datetime import date as _date
+
+    # Repair legacy broken admin seed hash if untouched, without affecting custom passwords
+    run(
+        "UPDATE users SET password = %s WHERE username = 'admin' AND password = %s",
+        (DEFAULT_ADMIN_PASSWORD_HASH, _LEGACY_BROKEN_ADMIN_HASH),
+    )
+
+    # Only seed default Admin + initial fictional sample records on an empty database
     u_count = query("SELECT COUNT(*) AS n FROM users", one=True)["n"]
     if u_count == 0:
         run(
@@ -662,9 +698,9 @@ def _seed_defaults_if_empty() -> None:
             "VALUES (%s, %s, %s, %s, %s, 'Active', 'Admin')",
             (
                 "admin",
-                "$2y$10$UfGmDX8BKdlUurCliyRiqembDXdTVOZiWvjqwysnTF39lE7USKAwq",
+                DEFAULT_ADMIN_PASSWORD_HASH,
                 "Health Center Admin",
-                "admin@bayog.local",
+                "admin@example.com",
                 "09123456789",
             ),
         )
@@ -675,9 +711,9 @@ def _seed_defaults_if_empty() -> None:
 
     if h_count == 0 and p_count == 0 and s_count == 0:
         for hno, head, addr in (
-            ("H-001", "Dela Cruz Juan", "Purok 1, Brgy. Bayog"),
-            ("H-002", "Santos Maria", "Purok 2, Brgy. Bayog"),
-            ("H-003", "Reyes Pedro", "Purok 3, Brgy. Bayog"),
+            ("H-001", "Dela Cruz, Juan", "Purok 1, Brgy. Bayog"),
+            ("H-002", "Santos, Maria", "Purok 2, Brgy. Bayog"),
+            ("H-003", "Reyes, Pedro", "Purok 3, Brgy. Bayog"),
         ):
             run(
                 insert_ignore_sql(
@@ -686,18 +722,18 @@ def _seed_defaults_if_empty() -> None:
                 (hno, head, addr),
             )
 
-        for name, bd, sex, contact, addr in (
-            ("Sabenorio, Fred Ryan Mabale", "2005-07-23", "Male", "09999999999", "Purok 6, Brgy. Bayog"),
-            ("Cogay, Angel Lazaro", "2004-11-09", "Female", "09999999998", "Purok 3, Brgy. Bayog"),
-            ("Solon, Lawrence", "2005-05-12", "Male", "09999999997", "Purok 8, Brgy. Bayog"),
-            ("Juan Dela Cruz", "1998-02-23", "Male", "09999999912", "Purok 7, Brgy. Bayog"),
+        for hh_id, name, bd, sex, contact, addr, email, pgroup in (
+            (1, "Dela Cruz, Juan", "1990-04-15", "Male", "09171234501", "Purok 1, Brgy. Bayog", "juan.delacruz@example.com", "General"),
+            (2, "Santos, Maria", "1994-08-22", "Female", "09171234502", "Purok 2, Brgy. Bayog", "maria.santos@example.com", "General"),
+            (3, "Reyes, Pedro", "1958-11-09", "Male", "09171234503", "Purok 3, Brgy. Bayog", "pedro.reyes@example.com", "Senior Citizen"),
+            (None, "Garcia, Elena", "1999-02-18", "Female", "09171234504", "Purok 4, Brgy. Bayog", "elena.garcia@example.com", "General"),
         ):
             run(
                 insert_ignore_sql(
-                    "patients (household_id, full_name, birthdate, sex, contact, address, verification_status, priority_group)",
-                    "VALUES (NULL, %s, %s, %s, %s, %s, 'Verified', 'General')",
+                    "patients (household_id, full_name, birthdate, sex, contact, address, email, verification_status, priority_group)",
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, 'Verified', %s)",
                 ),
-                (name, bd, sex, contact, addr),
+                (hh_id, name, bd, sex, contact, addr, email, pgroup),
             )
 
         run(
@@ -705,8 +741,8 @@ def _seed_defaults_if_empty() -> None:
             "VALUES (%s, %s, %s, %s, %s, 'Active')",
             (
                 "Free Dental Cleaning",
-                "Dr. Yabo",
-                "2027-01-22",
+                "Dr. Ramon Santos",
+                _date.today().isoformat(),
                 "13:00:00",
                 "Barangay Bayog Health Center",
             ),
