@@ -2498,7 +2498,7 @@ def patient_verify_post(
     safe_next = next_status if next_status in ("Verified", "Pending", "Rejected") else "Pending"
     p = (
         query(
-            "SELECT id, full_name, email, preferred_schedule_id FROM patients WHERE id = %s",
+            "SELECT id, full_name, email, preferred_schedule_id, verification_status FROM patients WHERE id = %s",
             (pid,),
             one=True,
         )
@@ -2507,6 +2507,8 @@ def patient_verify_post(
     )
     if not p:
         flash(request, "Patient record not found.", "error")
+    elif p["verification_status"] == "Verified":
+        flash(request, f"{p['full_name']} is already Verified; no changes were made.", "error")
     else:
         run(
             "UPDATE patients SET verification_status = 'Verified', rejection_reason = NULL WHERE id = %s",
@@ -2541,14 +2543,29 @@ def patient_reject_post(
     u, resp = require_html_user(request)
     if resp:
         return resp
+    if not is_admin_role(u["role"]):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin access only: only an Admin can reject pending resident registrations.",
+        )
     safe_next = next_status if next_status in ("Verified", "Pending", "Rejected") else "Pending"
     p = (
-        query("SELECT id, full_name, email FROM patients WHERE id = %s", (pid,), one=True)
+        query(
+            "SELECT id, full_name, email, verification_status FROM patients WHERE id = %s",
+            (pid,),
+            one=True,
+        )
         if _is_valid_id(pid)
         else None
     )
     if not p:
         flash(request, "Patient record not found.", "error")
+    elif p["verification_status"] != "Pending":
+        flash(
+            request,
+            f"Only Pending registrations can be rejected; {p['full_name']} is {p['verification_status']}.",
+            "error",
+        )
     else:
         reason_clean = rejection_reason.replace("\x00", "").strip()[:255] or None
         run(
@@ -4677,7 +4694,10 @@ async def import_post(
                         pg_val = get_col(row, "priority_group") or "General"
                         if pg_val not in PRIORITY_GROUPS:
                             pg_val = "General"
-                        allergies_val = get_col(row, "allergies")[:255] or None
+                        allergies_val, allergy_err = validate_allergies(get_col(row, "allergies"))
+                        if allergy_err:
+                            problems.append(f"Row {i}: invalid allergies value was cleared (patient still imported): {allergy_err}")
+                            allergies_val = None
 
                         if not (name or bd_raw or sex or addr or contact_raw):
                             continue

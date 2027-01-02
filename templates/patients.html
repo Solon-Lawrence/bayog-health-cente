@@ -156,6 +156,7 @@
             {% endif %}
             <td style="white-space:nowrap;">
               {% if status_filter == 'Pending' %}
+                {% if is_admin_user %}
                 <form method="POST" action="/patients/{{ r.id }}/verify" style="display:inline;">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                   <input type="hidden" name="next_status" value="Pending">
@@ -168,13 +169,16 @@
                         onclick="openRejectModal(this)">
                   Reject
                 </button>
+                {% endif %}
                 <a href="/patients/{{ r.id }}" class="btn btn-sm btn-gray">View</a>
               {% elif status_filter == 'Rejected' %}
+                {% if is_admin_user %}
                 <form method="POST" action="/patients/{{ r.id }}/verify" style="display:inline;">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                   <input type="hidden" name="next_status" value="Rejected">
                   <button type="submit" class="btn-sm">Approve</button>
                 </form>
+                {% endif %}
                 <a href="/patients/{{ r.id }}" class="btn btn-sm btn-gray">View</a>
               {% else %}
                 <a href="/patients/{{ r.id }}" class="btn btn-sm">View / Visits</a>

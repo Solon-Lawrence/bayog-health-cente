@@ -76,6 +76,7 @@ class _FallbackASGITestClient:
         auth=None,
         headers=None,
         follow_redirects: bool = True,
+        files=None,
     ) -> _ASGIResponse:
         parts = urlsplit(url)
         path = parts.path or "/"
@@ -97,6 +98,18 @@ class _FallbackASGITestClient:
         if json_body is not None:
             body = json.dumps(json_body).encode("utf-8")
             req_headers.append((b"content-type", b"application/json"))
+        elif files is not None:
+            boundary = "----bayogtestboundary"
+            buf = b""
+            for k, v in (data or {}).items():
+                buf += f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode("utf-8")
+            for k, (fname, fbytes, ftype) in files.items():
+                buf += (
+                    f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"; filename="{fname}"\r\n'
+                    f"Content-Type: {ftype}\r\n\r\n"
+                ).encode("utf-8") + fbytes + b"\r\n"
+            body = buf + f"--{boundary}--\r\n".encode("utf-8")
+            req_headers.append((b"content-type", f"multipart/form-data; boundary={boundary}".encode("ascii")))
         elif data is not None:
             body = urlencode(data, doseq=True).encode("utf-8")
             req_headers.append((b"content-type", b"application/x-www-form-urlencoded"))
@@ -487,13 +500,78 @@ class BayogHealthCenterTests(unittest.TestCase):
             403,
         )
 
-        # Admin succeeds on HTML verify
-        r_adm = adm_cli.post(f"/patients/{pid}/verify", data={"csrf_token": adm_csrf}, follow_redirects=False)
-        self.assertEqual(r_adm.status_code, 303)
-        st = database.query("SELECT verification_status FROM patients WHERE id = %s", (pid,), one=True)[
-            "verification_status"
-        ]
-        self.assertEqual(st, "Verified")
+        def _status(p):
+            return database.query("SELECT verification_status FROM patients WHERE id = %s", (p,), one=True)[
+                "verification_status"
+            ]
+
+        # Non-admins cannot reject either; status must stay Pending
+        for cli_, csrf_ in ((bhw_cli, bhw_csrf), (doc_cli, doc_csrf)):
+            with patch.object(main, "_queue_rejection_email", return_value=(False, "mock")) as rej_mock:
+                r_rej = cli_.post(
+                    f"/patients/{pid}/reject",
+                    data={"csrf_token": csrf_, "rejection_reason": "nope"},
+                    follow_redirects=False,
+                )
+                self.assertEqual(r_rej.status_code, 403)
+                rej_mock.assert_not_called()
+            self.assertEqual(_status(pid), "Pending")
+
+        # Admin can reject a Pending patient
+        with patch.object(main, "_queue_rejection_email", return_value=(False, "mock")) as rej_mock:
+            r_rej = adm_cli.post(
+                f"/patients/{pid}/reject",
+                data={"csrf_token": adm_csrf, "rejection_reason": "Not a resident"},
+                follow_redirects=False,
+            )
+            self.assertEqual(r_rej.status_code, 303)
+            rej_mock.assert_called_once()
+        self.assertEqual(_status(pid), "Rejected")
+
+        # Admin can approve a Rejected patient
+        with patch.object(main, "_queue_approval_email", return_value=(False, "mock")) as appr_mock:
+            r_adm = adm_cli.post(f"/patients/{pid}/verify", data={"csrf_token": adm_csrf}, follow_redirects=False)
+            self.assertEqual(r_adm.status_code, 303)
+            appr_mock.assert_called_once()
+        self.assertEqual(_status(pid), "Verified")
+
+        # Re-approving a Verified patient does not re-email; rejecting a Verified patient is blocked
+        with patch.object(main, "_queue_approval_email", return_value=(False, "mock")) as appr_mock, patch.object(
+            main, "_queue_rejection_email", return_value=(False, "mock")
+        ) as rej_mock:
+            r_again = adm_cli.post(f"/patients/{pid}/verify", data={"csrf_token": adm_csrf}, follow_redirects=False)
+            self.assertEqual(r_again.status_code, 303)
+            appr_mock.assert_not_called()
+            r_rej2 = adm_cli.post(
+                f"/patients/{pid}/reject",
+                data={"csrf_token": adm_csrf, "rejection_reason": "late"},
+                follow_redirects=False,
+            )
+            self.assertEqual(r_rej2.status_code, 303)
+            rej_mock.assert_not_called()
+        self.assertEqual(_status(pid), "Verified")
+
+    # 5b. CSV import must not save junk allergies
+    def test_05b_csv_import_rejects_junk_allergies(self):
+        adm_cli, adm_csrf = login_html_client("admin", "admin1234", ip="10.0.1.9")
+        csv_body = (
+            "full_name,birthdate,sex,address,allergies\n"
+            "Junk Allergy Person,1991-03-03,Male,Purok 1,aaa\n"
+            "Valid Allergy Person,1992-04-04,Female,Purok 2,Penicillin\n"
+        ).encode("utf-8")
+        r = adm_cli.post(
+            "/import",
+            data={"csrf_token": adm_csrf, "type": "patients"},
+            files={"file": ("p.csv", csv_body, "text/csv")},
+            follow_redirects=False,
+        )
+        self.assertEqual(r.status_code, 200, r.text[:300])
+        junk = database.query("SELECT allergies FROM patients WHERE full_name = %s", ("Junk Allergy Person",), one=True)
+        good = database.query("SELECT allergies FROM patients WHERE full_name = %s", ("Valid Allergy Person",), one=True)
+        self.assertIsNotNone(junk)
+        self.assertIsNone(junk["allergies"])
+        self.assertEqual(good["allergies"], "Penicillin")
+        self.assertIn("invalid allergies", r.text)
 
     # 6. CSRF rejection + GET /logout (405) + POST /logout with CSRF
     def test_06_csrf_protection_and_post_logout(self):

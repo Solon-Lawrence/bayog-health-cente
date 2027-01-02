@@ -50,11 +50,13 @@
 
     {% if patient.verification_status == 'Pending' %}
       <div class="no-print" style="display:flex; gap:8px; flex-wrap:wrap;">
+        {% if is_admin_user %}
         <form method="POST" action="/patients/{{ patient.id }}/verify" style="margin:0;">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="next_status" value="Pending">
           <button type="submit" class="btn-sm" data-loading-text="Approving…">✓ Approve &amp; Verify</button>
         </form>
+        {% endif %}
         <a href="/patients/pending" class="btn btn-sm btn-gray">Pending Queue</a>
       </div>
     {% endif %}
