@@ -107,15 +107,16 @@ CREATE TABLE `schedules` (
   `sched_date` date NOT NULL,
   `sched_time` time NOT NULL,
   `place` varchar(150) NOT NULL,
-  `status` varchar(15) NOT NULL DEFAULT 'Active'
+  `status` varchar(15) NOT NULL DEFAULT 'Active',
+  `max_slots` int(11) DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
 -- Dumping data for table `schedules`
 --
 
-INSERT INTO `schedules` (`id`, `service`, `doctor`, `sched_date`, `sched_time`, `place`, `status`) VALUES
-(1, 'Free Dental Cleaning', 'Dr. Yabo', '2027-01-22', '13:00:00', 'Barangay Bayog Health Center', 'Active');
+INSERT INTO `schedules` (`id`, `service`, `doctor`, `sched_date`, `sched_time`, `place`, `status`, `max_slots`) VALUES
+(1, 'Free Dental Cleaning', 'Dr. Yabo', '2027-01-22', '13:00:00', 'Barangay Bayog Health Center', 'Active', NULL);
 
 -- --------------------------------------------------------
 
@@ -195,17 +196,35 @@ CREATE TABLE `visits` (
   `treatment` text DEFAULT NULL,
   `disposition` varchar(50) DEFAULT 'Treated & Discharged',
   `follow_up_date` date DEFAULT NULL,
-  `followup_reminded_at` datetime DEFAULT NULL
+  `followup_reminded_at` datetime DEFAULT NULL,
+  `referral_details` varchar(255) DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
 -- Dumping data for table `visits`
 --
 
-INSERT INTO `visits` (`id`, `patient_id`, `visit_date`, `reason`, `schedule_id`, `attending_provider`, `bp`, `temperature`, `weight_kg`, `diagnosis`, `treatment`, `disposition`, `follow_up_date`, `followup_reminded_at`) VALUES
-(1, 1, '2026-12-03', 'Having a high fever and fatigue', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Treated & Discharged', NULL, NULL),
-(2, 2, '2026-12-03', 'Leg Injury', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Treated & Discharged', NULL, NULL),
-(3, 3, '2026-12-03', 'Diabetes', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Treated & Discharged', NULL, NULL);
+INSERT INTO `visits` (`id`, `patient_id`, `visit_date`, `reason`, `schedule_id`, `attending_provider`, `bp`, `temperature`, `weight_kg`, `diagnosis`, `treatment`, `disposition`, `follow_up_date`, `followup_reminded_at`, `referral_details`) VALUES
+(1, 1, '2026-12-03', 'Having a high fever and fatigue', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Treated & Discharged', NULL, NULL, NULL),
+(2, 2, '2026-12-03', 'Leg Injury', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Treated & Discharged', NULL, NULL, NULL),
+(3, 3, '2026-12-03', 'Diabetes', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Treated & Discharged', NULL, NULL, NULL);
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `audit_logs`
+--
+
+CREATE TABLE `audit_logs` (
+  `id` int(11) NOT NULL,
+  `user_id` int(11) DEFAULT NULL,
+  `username` varchar(50) DEFAULT NULL,
+  `action` varchar(60) NOT NULL,
+  `target_type` varchar(40) NOT NULL,
+  `target_id` int(11) DEFAULT NULL,
+  `details` varchar(255) DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
 -- Indexes for dumped tables
@@ -252,6 +271,11 @@ ALTER TABLE `visits`
   ADD KEY `patient_id` (`patient_id`),
   ADD KEY `schedule_id` (`schedule_id`);
 
+ALTER TABLE `audit_logs`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `idx_audit_created` (`created_at`),
+  ADD KEY `idx_audit_user` (`user_id`);
+
 --
 -- AUTO_INCREMENT for dumped tables
 --
@@ -279,6 +303,9 @@ ALTER TABLE `users`
 
 ALTER TABLE `visits`
   MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=4;
+
+ALTER TABLE `audit_logs`
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=1;
 
 --
 -- Constraints for dumped tables

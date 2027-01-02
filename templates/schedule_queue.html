@@ -17,6 +17,12 @@
 <!-- Live Summary Cards -->
 <div class="stats" style="margin-bottom:20px;">
   <div class="stat"><div class="num">{{ counts.total }}</div>Total Queued</div>
+  {% if counts.max_slots %}
+    <div class="stat" style="border-top:4px solid {{ '#c92a2a' if counts.remaining_slots == 0 else '#1b7a65' }};">
+      <div class="num" style="color:{{ '#c92a2a' if counts.remaining_slots == 0 else '#1b7a65' }};">{{ counts.remaining_slots }}</div>
+      Remaining Slots (of {{ counts.max_slots }})
+    </div>
+  {% endif %}
   <div class="stat stat-warn"><div class="num">{{ counts.scheduled }}</div>Scheduled</div>
   <div class="stat" style="border-top:4px solid #1f6fb2;"><div class="num" style="color:#1f6fb2;">{{ counts.waiting }}</div>Waiting (Checked In)</div>
   <div class="stat stat-done"><div class="num">{{ counts.done }}</div>Done (Completed)</div>
@@ -28,6 +34,12 @@
     This schedule has been <strong>Cancelled</strong>. Queue additions and check-up completions are disabled; existing records remain visible for audit.
   </div>
 {% else %}
+{% if counts.max_slots and counts.remaining_slots == 0 %}
+  <div class="allergy-banner-unknown" role="alert">
+    <strong>⚠ Queue Capacity Reached ({{ counts.total }} / {{ counts.max_slots }} slots filled):</strong>
+    No additional patients can be queued unless Admin/Nurse increases slot capacity in Schedules.
+  </div>
+{% endif %}
 <!-- Populate Queue Controls -->
 <div style="display:flex; gap:18px; flex-wrap:wrap; margin-bottom:20px;">
   <div class="card" style="flex:1; min-width:300px; margin-bottom:0;">
@@ -111,6 +123,16 @@
           <td>
             {% if r.status == 'Done' %}
               <span class="badge badge-green">✓ Done</span>
+              {% set q_flags = r|vital_flags %}
+              {% for qf in q_flags %}
+                <div style="margin-top:4px;">
+                  <span class="badge {{ 'badge-red' if qf.level == 'danger' else 'badge-amber' }}" title="{{ qf.note }}">⚠ {{ qf.label }}</span>
+                  <div style="font-size:11px; color:#7c1922; font-weight:600;">{{ qf.note }}</div>
+                </div>
+              {% endfor %}
+              {% if r.referral_details %}
+                <div style="font-size:11.5px; color:#7c1922; margin-top:4px;"><strong>Referral:</strong> {{ r.referral_details }}</div>
+              {% endif %}
             {% elif r.status == 'Waiting' %}
               <span class="badge badge-blue">● Waiting</span>
             {% elif r.status == 'No-Show' %}
@@ -196,17 +218,18 @@
       <div class="grid-3">
         <div>
           <label for="m_bp">Blood Pressure (BP)</label>
-          <input type="text" id="m_bp" name="bp" maxlength="7" pattern="[0-9]{2,3}/[0-9]{2,3}" title="Blood pressure in SYS/DIA format, e.g. 120/80 (Systolic 50-260, Diastolic 30-160)" placeholder="e.g. 120/80">
+          <input type="text" id="m_bp" name="bp" maxlength="7" pattern="[0-9]{2,3}/[0-9]{2,3}" title="Blood pressure in SYS/DIA format, e.g. 120/80 (Systolic 50-260, Diastolic 30-160)" placeholder="e.g. 120/80" oninput="updateModalVitalFlags()">
         </div>
         <div>
           <label for="m_temp">Temperature (°C)</label>
-          <input type="number" id="m_temp" name="temperature" step="0.1" min="30.0" max="45.0" placeholder="e.g. 36.8">
+          <input type="number" id="m_temp" name="temperature" step="0.1" min="30.0" max="45.0" placeholder="e.g. 36.8" oninput="updateModalVitalFlags()">
         </div>
         <div>
           <label for="m_weight">Weight (kg)</label>
           <input type="number" id="m_weight" name="weight_kg" step="0.1" min="0.5" max="300.0" placeholder="e.g. 62.5">
         </div>
       </div>
+      <div id="modalVitalAlert" class="allergy-banner-unknown" role="alert" style="display:none; padding:9px 12px; margin-bottom:12px; font-size:13px;"></div>
 
       <label for="m_diagnosis">Findings / Diagnosis <span style="color:#d9534f;">*</span></label>
       <textarea id="m_diagnosis" name="diagnosis" rows="2" maxlength="2000" placeholder="Enter clinical findings, screening result, or diagnosis" required></textarea>
@@ -228,6 +251,9 @@
           <input type="date" id="m_followup" name="follow_up_date" min="{{ today_iso }}">
         </div>
       </div>
+
+      <label for="m_referral">Referral Destination / Reason (Optional)</label>
+      <input type="text" id="m_referral" name="referral_details" maxlength="255" placeholder="e.g. Bayog RHU / District Hospital — further evaluation">
 
       <div style="background:#f4f8f7; border:1px solid #d5e6e1; border-radius:8px; padding:10px 12px; margin:6px 0 12px; font-size:12.5px;">
         <label style="display:flex; align-items:center; gap:8px; margin:0 0 6px; cursor:pointer; font-weight:500;">
@@ -309,9 +335,39 @@
     document.getElementById("m_treatment").value = "";
     document.getElementById("m_disposition").value = "Treated & Discharged";
     document.getElementById("m_followup").value = "";
+    document.getElementById("m_referral").value = "";
     document.getElementById("m_send_email").checked = true;
     document.getElementById("m_inc_details").checked = false;
+    updateModalVitalFlags();
     document.getElementById("completeModal").classList.add("open");
+  }
+
+  function updateModalVitalFlags() {
+    var box = document.getElementById("modalVitalAlert");
+    if (!box) return;
+    var bpVal = (document.getElementById("m_bp").value || "").trim();
+    var tempVal = (document.getElementById("m_temp").value || "").trim();
+    var notes = [];
+    var m = bpVal.match(/^(\d{2,3})\s*\/\s*(\d{2,3})$/);
+    if (m) {
+      var sys = parseInt(m[1], 10), dia = parseInt(m[2], 10);
+      if (sys >= 50 && sys <= 260 && dia >= 30 && dia <= 160 && sys > dia) {
+        if (sys >= 140 || dia >= 90) notes.push("⚠ Attention Required: Review BP (Elevated: " + sys + "/" + dia + ")");
+        else if (sys < 90 || dia < 60) notes.push("⚠ Attention Required: Review BP (Low: " + sys + "/" + dia + ")");
+      }
+    }
+    var t = parseFloat(tempVal);
+    if (!isNaN(t) && t >= 30.0 && t <= 45.0) {
+      if (t >= 38.0) notes.push("⚠ Attention Required: Review Temp (Fever: " + t.toFixed(1) + " °C)");
+      else if (t < 35.5) notes.push("⚠ Attention Required: Review Temp (Low: " + t.toFixed(1) + " °C)");
+    }
+    if (notes.length > 0) {
+      box.innerHTML = notes.join("<br>") + "<div style='font-size:12px; margin-top:3px; font-weight:600;'>Requires Healthcare Worker Review (non-diagnostic alert).</div>";
+      box.style.display = "block";
+    } else {
+      box.style.display = "none";
+      box.textContent = "";
+    }
   }
 
   function closeCompleteModal() {

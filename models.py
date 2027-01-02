@@ -1,6 +1,6 @@
 import re
 from datetime import date
-from typing import List, Literal, Optional, Tuple
+from typing import Dict, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -181,6 +181,62 @@ def validate_weight_kg(value: Optional[str]) -> Tuple[Optional[str], Optional[st
     return formatted, None
 
 
+def evaluate_vital_review_flags(
+    bp: Optional[str] = None, temperature: Optional[str] = None
+) -> List[Dict[str, str]]:
+    """
+    Non-diagnostic clinical review alerts for documented vital signs.
+    Never auto-diagnoses or auto-prescribes, and never flags missing readings as 'Normal'.
+    """
+    flags: List[Dict[str, str]] = []
+
+    bp_norm, bp_err = validate_bp(bp)
+    if bp_norm and not bp_err:
+        sys_v, dia_v = (int(x) for x in bp_norm.split("/"))
+        if sys_v >= 140 or dia_v >= 90:
+            flags.append(
+                {
+                    "type": "bp",
+                    "level": "danger",
+                    "label": "Attention Required: Review BP (Elevated)",
+                    "note": "Requires Healthcare Worker Review",
+                }
+            )
+        elif sys_v < 90 or dia_v < 60:
+            flags.append(
+                {
+                    "type": "bp",
+                    "level": "warning",
+                    "label": "Attention Required: Review BP (Low)",
+                    "note": "Requires Healthcare Worker Review",
+                }
+            )
+
+    temp_norm, temp_err = validate_temperature(temperature)
+    if temp_norm and not temp_err:
+        t_val = float(temp_norm)
+        if t_val >= 38.0:
+            flags.append(
+                {
+                    "type": "temp",
+                    "level": "danger",
+                    "label": "Attention Required: Review Temp (Fever)",
+                    "note": "Requires Healthcare Worker Review",
+                }
+            )
+        elif t_val < 35.5:
+            flags.append(
+                {
+                    "type": "temp",
+                    "level": "warning",
+                    "label": "Attention Required: Review Temp (Low)",
+                    "note": "Requires Healthcare Worker Review",
+                }
+            )
+
+    return flags
+
+
 def normalize_purok_address(raw: str) -> str:
     val = (raw or "").replace("\x00", "").strip()
     if not val:
@@ -357,6 +413,9 @@ class ScheduleCreateRequest(BaseModel):
     sched_date: date = Field(..., description="Schedule date (YYYY-MM-DD, cannot be in the past)")
     sched_time: str = Field(..., description="Schedule time in 24-hour HH:MM format (e.g. '09:00')")
     place: str = Field(..., min_length=2, max_length=150, description="Service venue")
+    max_slots: Optional[int] = Field(
+        default=None, ge=1, le=500, description="Optional maximum patient slot capacity (null = unlimited)"
+    )
 
     @field_validator("service", "place")
     @classmethod
@@ -410,6 +469,9 @@ class CompleteCheckupRequest(BaseModel):
     disposition: Literal[
         "Treated & Discharged", "For Follow-Up", "Referred to Hospital/RHU"
     ] = Field(default="Treated & Discharged", description="Patient disposition")
+    referral_details: Optional[str] = Field(
+        default=None, max_length=255, description="Optional referral destination and reason (e.g. Bayog RHU / Hospital)"
+    )
     follow_up_date: Optional[date] = Field(default=None, description="Optional follow-up date (YYYY-MM-DD)")
     send_summary_email: bool = Field(
         default=True,
@@ -420,7 +482,7 @@ class CompleteCheckupRequest(BaseModel):
         description="Include diagnosis & treatment in the summary email (off by default for RA 10173 privacy)",
     )
 
-    @field_validator("attending_provider", "bp", "temperature", "weight_kg", "treatment", mode="before")
+    @field_validator("attending_provider", "bp", "temperature", "weight_kg", "treatment", "referral_details", mode="before")
     @classmethod
     def clean_opt(cls, v: Optional[str]) -> Optional[str]:
         if v is None:
@@ -490,9 +552,12 @@ class VisitCreateRequest(BaseModel):
     disposition: Literal[
         "Treated & Discharged", "For Follow-Up", "Referred to Hospital/RHU"
     ] = Field(default="Treated & Discharged")
+    referral_details: Optional[str] = Field(
+        default=None, max_length=255, description="Optional referral destination and reason"
+    )
     follow_up_date: Optional[date] = Field(default=None)
 
-    @field_validator("attending_provider", "bp", "temperature", "weight_kg", "diagnosis", "treatment", mode="before")
+    @field_validator("attending_provider", "bp", "temperature", "weight_kg", "diagnosis", "treatment", "referral_details", mode="before")
     @classmethod
     def clean_opt(cls, v: Optional[str]) -> Optional[str]:
         if v is None:

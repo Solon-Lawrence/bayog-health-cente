@@ -278,6 +278,7 @@ def _create_base_tables_mysql(conn) -> None:
           `sched_time` time NOT NULL,
           `place` varchar(150) NOT NULL,
           `status` varchar(15) NOT NULL DEFAULT 'Active',
+          `max_slots` int(11) DEFAULT NULL,
           PRIMARY KEY (`id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
         """,
@@ -297,6 +298,7 @@ def _create_base_tables_mysql(conn) -> None:
           `disposition` varchar(50) DEFAULT 'Treated & Discharged',
           `follow_up_date` date DEFAULT NULL,
           `followup_reminded_at` datetime DEFAULT NULL,
+          `referral_details` varchar(255) DEFAULT NULL,
           PRIMARY KEY (`id`),
           KEY `patient_id` (`patient_id`),
           KEY `schedule_id` (`schedule_id`),
@@ -344,6 +346,21 @@ def _create_base_tables_mysql(conn) -> None:
           CONSTRAINT `sa_ibfk_schedule` FOREIGN KEY (`schedule_id`) REFERENCES `schedules` (`id`) ON DELETE CASCADE,
           CONSTRAINT `sa_ibfk_patient` FOREIGN KEY (`patient_id`) REFERENCES `patients` (`id`) ON DELETE CASCADE,
           CONSTRAINT `sa_ibfk_visit` FOREIGN KEY (`visit_id`) REFERENCES `visits` (`id`) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS `audit_logs` (
+          `id` int(11) NOT NULL AUTO_INCREMENT,
+          `user_id` int(11) DEFAULT NULL,
+          `username` varchar(50) DEFAULT NULL,
+          `action` varchar(60) NOT NULL,
+          `target_type` varchar(40) NOT NULL,
+          `target_id` int(11) DEFAULT NULL,
+          `details` varchar(255) DEFAULT NULL,
+          `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (`id`),
+          KEY `idx_audit_created` (`created_at`),
+          KEY `idx_audit_user` (`user_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
         """,
     ]
@@ -416,7 +433,8 @@ def _create_base_tables_sqlite(conn) -> None:
           sched_date DATE NOT NULL,
           sched_time TIME NOT NULL,
           place VARCHAR(150) NOT NULL,
-          status VARCHAR(15) NOT NULL DEFAULT 'Active'
+          status VARCHAR(15) NOT NULL DEFAULT 'Active',
+          max_slots INTEGER DEFAULT NULL
         )
         """,
         """
@@ -435,6 +453,7 @@ def _create_base_tables_sqlite(conn) -> None:
           disposition VARCHAR(50) DEFAULT 'Treated & Discharged',
           follow_up_date DATE DEFAULT NULL,
           followup_reminded_at DATETIME DEFAULT NULL,
+          referral_details VARCHAR(255) DEFAULT NULL,
           FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE,
           FOREIGN KEY (schedule_id) REFERENCES schedules(id) ON DELETE SET NULL
         )
@@ -472,6 +491,18 @@ def _create_base_tables_sqlite(conn) -> None:
           FOREIGN KEY (schedule_id) REFERENCES schedules(id) ON DELETE CASCADE,
           FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE,
           FOREIGN KEY (visit_id) REFERENCES visits(id) ON DELETE SET NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS audit_logs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER DEFAULT NULL,
+          username VARCHAR(50) DEFAULT NULL,
+          action VARCHAR(60) NOT NULL,
+          target_type VARCHAR(40) NOT NULL,
+          target_id INTEGER DEFAULT NULL,
+          details VARCHAR(255) DEFAULT NULL,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
         """,
     ]
@@ -516,6 +547,7 @@ def _run_migrations(conn) -> None:
         ),
         ("follow_up_date", "DATE DEFAULT NULL", "DATE DEFAULT NULL"),
         ("followup_reminded_at", "DATETIME DEFAULT NULL", "DATETIME DEFAULT NULL"),
+        ("referral_details", "VARCHAR(255) DEFAULT NULL", "VARCHAR(255) DEFAULT NULL"),
     ]
     for col, my_def, sq_def in visit_migrations:
         _add_column_if_missing(conn, "visits", col, my_def, sq_def)
@@ -542,6 +574,15 @@ def _run_migrations(conn) -> None:
         "role",
         "VARCHAR(20) NOT NULL DEFAULT 'BHW'",
         "VARCHAR(20) NOT NULL DEFAULT 'BHW'",
+    )
+
+    # 5. schedules optional slot capacity
+    _add_column_if_missing(
+        conn,
+        "schedules",
+        "max_slots",
+        "INT(11) DEFAULT NULL",
+        "INTEGER DEFAULT NULL",
     )
 
     # On existing MySQL DBs where notices.household_id was NOT NULL, allow NULL

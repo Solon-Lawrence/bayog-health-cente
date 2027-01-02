@@ -124,10 +124,17 @@
 
     <div class="section-title">Triage Vital Signs</div>
     <div class="vitals-row">
-      <div><strong>Blood Pressure:</strong> {{ r.bp or '—' }}</div>
-      <div><strong>Temperature:</strong> {{ (r.temperature ~ ' °C') if r.temperature else '—' }}</div>
-      <div><strong>Weight:</strong> {{ (r.weight_kg ~ ' kg') if r.weight_kg else '—' }}</div>
+      <div><strong>Blood Pressure:</strong> {{ r.bp or 'Not recorded' }}</div>
+      <div><strong>Temperature:</strong> {{ (r.temperature ~ ' °C') if r.temperature else 'Not recorded' }}</div>
+      <div><strong>Weight:</strong> {{ (r.weight_kg ~ ' kg') if r.weight_kg else 'Not recorded' }}</div>
     </div>
+    {% set slip_flags = r|vital_flags %}
+    {% if slip_flags %}
+      <div style="background:#fff8e6; border:1px solid #d99b1e; color:#6b4b00; padding:6px 10px; border-radius:6px; font-size:12px; margin-top:6px;">
+        <strong>Clinical Review Flag (Requires Healthcare Worker Review):</strong>
+        {% for sf in slip_flags %}{{ sf.label }}{% if not loop.last %}; {% endif %}{% endfor %}
+      </div>
+    {% endif %}
 
     <div class="section-title">Findings / Diagnosis</div>
     <div class="clinical-box">{{ r.diagnosis or '—' }}</div>
@@ -139,6 +146,10 @@
       <div><strong>Disposition:</strong> {{ r.disposition or 'Treated & Discharged' }}</div>
       <div><strong>Follow-Up Date:</strong> {{ r.follow_up_date|longdate if r.follow_up_date else 'None scheduled' }}</div>
     </div>
+    {% if r.referral_details %}
+      <div class="section-title">Referral Destination / Reason</div>
+      <div class="clinical-box">{{ r.referral_details }}</div>
+    {% endif %}
 
     <div class="signatures">
       <div>

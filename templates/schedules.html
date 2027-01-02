@@ -38,6 +38,10 @@
       <label for="place">Place</label>
       <input type="text" id="place" name="place" value="{{ fd.get('place', edit.place if edit else '') }}" minlength="2" maxlength="150" placeholder="e.g. Barangay Bayog Health Center" required>
 
+      <label for="max_slots">Slot Capacity (Optional)</label>
+      <input type="number" id="max_slots" name="max_slots" value="{{ fd.get('max_slots', edit.max_slots if (edit and edit.max_slots is not none) else '') }}" min="1" max="500" placeholder="Leave blank for unlimited slots">
+      <span class="field-hint">Set a maximum patient count (1–500) to prevent overbooking, or leave blank for unlimited.</span>
+
       <div style="display:flex; gap:8px;">
         <button type="submit" style="flex:1;">{{ 'Update Schedule' if edit else 'Save Schedule' }}</button>
         {% if edit %}
@@ -75,6 +79,14 @@
             <td>{{ r.place }}</td>
             <td style="white-space:nowrap;">
               <span class="badge badge-blue">{{ r.queue_done or 0 }} / {{ r.queue_total or 0 }} Done</span>
+              {% if r.max_slots %}
+                {% set rem = r.max_slots - (r.queue_total or 0) %}
+                <div style="margin-top:4px;">
+                  <span class="badge {{ 'badge-red' if rem <= 0 else 'badge-gray' }}">
+                    {{ 'Queue Full' if rem <= 0 else (rem ~ ' of ' ~ r.max_slots ~ ' slots left') }}
+                  </span>
+                </div>
+              {% endif %}
             </td>
             <td>
               {% if r.status == 'Active' %}

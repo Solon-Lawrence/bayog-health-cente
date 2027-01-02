@@ -61,6 +61,7 @@ from models import (
     PublicStatusLookupRequest,
     ScheduleCreateRequest,
     VisitCreateRequest,
+    evaluate_vital_review_flags,
     is_valid_contact,
     is_valid_email,
     is_valid_person_name,
@@ -391,6 +392,9 @@ templates.env.filters["longdate"] = longdate
 templates.env.filters["calc_age"] = calc_age
 templates.env.filters["age_label"] = age_label
 templates.env.filters["allergy_state"] = allergy_state
+templates.env.filters["vital_flags"] = lambda row: evaluate_vital_review_flags(
+    (row or {}).get("bp"), (row or {}).get("temperature")
+)
 
 
 def clean_name(name: str) -> str:
@@ -399,6 +403,27 @@ def clean_name(name: str) -> str:
 
 def now_str() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def log_audit(
+    user: Optional[Dict[str, Any]],
+    action: str,
+    target_type: str,
+    target_id: Optional[int] = None,
+    details: Optional[str] = None,
+) -> None:
+    """Record a lightweight governance audit log entry. Never logs passwords, OTPs, or secrets."""
+    try:
+        uid = int(user["id"]) if (user and user.get("id") is not None) else None
+        uname = str(user.get("username") or "")[:50] if user else None
+        safe_details = (details or "").replace("\x00", "").strip()[:255] or None
+        insert(
+            "INSERT INTO audit_logs (user_id, username, action, target_type, target_id, details, created_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (uid, uname, action[:60], target_type[:40], target_id, safe_details, now_str()),
+        )
+    except Exception as exc:
+        print(f"[Audit Log Error]: {exc}")
 
 
 def flash(request: Request, message: str, category: str = "msg") -> None:
@@ -1026,6 +1051,17 @@ def _auto_queue_preferred_schedule(patient_id: int, preferred_schedule_id: Optio
     if existing:
         qno = existing["queue_no"] or 1
     else:
+        max_slots = sched.get("max_slots")
+        if max_slots is not None and int(max_slots) > 0:
+            cur_cnt = int(
+                query(
+                    "SELECT COUNT(*) AS n FROM schedule_attendance WHERE schedule_id = %s",
+                    (sched["id"],),
+                    one=True,
+                )["n"]
+            )
+            if cur_cnt >= int(max_slots):
+                return None
         qno = _next_queue_no(sched["id"])
         run(
             insert_ignore_sql(
@@ -2423,6 +2459,7 @@ def patient_verify_post(
             "UPDATE patients SET verification_status = 'Verified', rejection_reason = NULL WHERE id = %s",
             (pid,),
         )
+        log_audit(u, "patient_verified", "patient", pid, f"Verified {p['full_name']}")
         queued_info = _auto_queue_preferred_schedule(pid, p.get("preferred_schedule_id"))
         em_queued, em_note = _queue_approval_email(
             background_tasks, p["full_name"], p.get("email"), queued_info
@@ -2465,6 +2502,7 @@ def patient_reject_post(
             "UPDATE patients SET verification_status = 'Rejected', rejection_reason = %s WHERE id = %s",
             (reason_clean, pid),
         )
+        log_audit(u, "patient_rejected", "patient", pid, f"Rejected {p['full_name']}")
         queued, note = _queue_rejection_email(
             background_tasks, p["full_name"], p.get("email"), reason_clean
         )
@@ -2555,10 +2593,28 @@ def patient_update_post(
     elif hid_raw and (hid is None or not query("SELECT id FROM households WHERE id = %s", (hid,), one=True)):
         flash(request, "Selected household does not exist.", "error")
     else:
+        old_allergies = (patient.get("allergies") or "").strip()
+        new_allergies = (allergies_clean or "").strip()
         run(
             "UPDATE patients SET household_id = %s, address = %s, priority_group = %s, allergies = %s, contact = %s, email = %s WHERE id = %s",
             (hid, addr or patient.get("address"), pg_clean, allergies_clean, contact_to_save, email_clean, pid),
         )
+        if old_allergies != new_allergies:
+            log_audit(
+                u,
+                "allergy_updated",
+                "patient",
+                pid,
+                f"Allergies updated for {patient['full_name']}",
+            )
+        else:
+            log_audit(
+                u,
+                "patient_profile_updated",
+                "patient",
+                pid,
+                f"Profile updated for {patient['full_name']}",
+            )
         flash(request, "Patient clinical profile updated.", "msg")
     return RedirectResponse(f"/patients/{pid}", status_code=303)
 
@@ -2583,7 +2639,8 @@ def patient_view_get(request: Request, pid: int):
     visits = query(
         """
         SELECT id, visit_date, reason, schedule_id, attending_provider,
-               bp, temperature, weight_kg, diagnosis, treatment, disposition, follow_up_date
+               bp, temperature, weight_kg, diagnosis, treatment, disposition,
+               referral_details, follow_up_date
         FROM visits
         WHERE patient_id = %s
         ORDER BY visit_date DESC, id DESC
@@ -2619,6 +2676,7 @@ def patient_view_post(
     diagnosis: str = Form(""),
     treatment: str = Form(""),
     disposition: str = Form("Treated & Discharged"),
+    referral_details: str = Form(""),
     follow_up_date: str = Form(""),
 ):
     u, resp = require_html_user(request)
@@ -2645,6 +2703,7 @@ def patient_view_post(
     temp_norm, temp_err = validate_temperature(temperature)
     wt_norm, wt_err = validate_weight_kg(weight_kg)
     disp_clean = disposition.strip() if disposition.strip() in DISPOSITIONS else "Treated & Discharged"
+    ref_clean = referral_details.replace("\x00", "").strip()[:255] or None
     fup_raw = follow_up_date.strip()
     fup_obj = parse_date_obj(fup_raw) if fup_raw else None
 
@@ -2658,6 +2717,7 @@ def patient_view_post(
         "diagnosis": diagnosis.strip(),
         "treatment": treatment.strip(),
         "disposition": disp_clean,
+        "referral_details": referral_details.strip(),
         "follow_up_date": fup_raw,
     }
 
@@ -2698,7 +2758,8 @@ def patient_view_post(
         visits = query(
             """
             SELECT id, visit_date, reason, schedule_id, attending_provider,
-                   bp, temperature, weight_kg, diagnosis, treatment, disposition, follow_up_date
+                   bp, temperature, weight_kg, diagnosis, treatment, disposition,
+                   referral_details, follow_up_date
             FROM visits WHERE patient_id = %s ORDER BY visit_date DESC, id DESC
             """,
             (pid,),
@@ -2719,12 +2780,12 @@ def patient_view_post(
             status_code=400,
         )
 
-    insert(
+    vid = insert(
         """
         INSERT INTO visits
         (patient_id, visit_date, reason, attending_provider, bp, temperature,
-         weight_kg, diagnosis, treatment, disposition, follow_up_date)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+         weight_kg, diagnosis, treatment, disposition, referral_details, follow_up_date)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             pid,
@@ -2737,9 +2798,11 @@ def patient_view_post(
             diagnosis.replace("\x00", "").strip()[:2000] or None,
             treatment.replace("\x00", "").strip()[:2000] or None,
             disp_clean,
+            ref_clean,
             fup_obj.isoformat() if fup_obj else None,
         ),
     )
+    log_audit(u, "visit_recorded", "visit", vid, f"Walk-in visit for {patient['full_name']} ({reason_clean[:80]})")
     flash(request, "Clinical visit recorded.", "msg")
     return RedirectResponse(f"/patients/{pid}", status_code=303)
 
@@ -2863,6 +2926,7 @@ def schedules_post(
     sched_date: str = Form(""),
     sched_time: str = Form(""),
     place: str = Form(""),
+    max_slots: str = Form(""),
 ):
     u, resp = require_html_user(request)
     if resp:
@@ -2880,6 +2944,7 @@ def schedules_post(
             flash(request, "Schedule is already cancelled.", "msg")
         else:
             run("UPDATE schedules SET status = 'Cancelled' WHERE id = %s", (sid,))
+            log_audit(u, "schedule_cancelled", "schedule", sid, f"Cancelled '{existing['service']}' ({existing['sched_date']})")
             affected = _collect_affected_schedule_recipients(sid)
             sender, app_pw = _gmail_credentials()
             if affected and sender and app_pw and is_valid_email(sender):
@@ -2926,6 +2991,15 @@ def schedules_post(
         "sched_time": sched_time.strip(),
         "place": place.replace("\x00", "").strip()[:150],
     }
+    slots_raw = max_slots.replace("\x00", "").strip()
+    slots_val: Optional[int] = None
+    slots_err = ""
+    if slots_raw:
+        if not slots_raw.isdigit() or not (1 <= int(slots_raw) <= 500):
+            slots_err = "Slot capacity must be a whole number between 1 and 500 (or leave blank for unlimited)."
+        else:
+            slots_val = int(slots_raw)
+
     d_obj = parse_date_obj(f["sched_date"])
     t_parts = parse_time_parts(f["sched_time"])
 
@@ -2942,6 +3016,8 @@ def schedules_post(
         err = "Schedule date cannot be in the past."
     elif not t_parts:
         err = "Please enter a valid schedule time (HH:MM)."
+    elif slots_err:
+        err = slots_err
 
     time_sql = f"{t_parts[0]:02d}:{t_parts[1]:02d}:00" if t_parts else ""
 
@@ -2956,6 +3032,7 @@ def schedules_post(
             err = "An active schedule with the exact same service, date, time, and venue already exists."
 
     if err:
+        f_out = dict(f, max_slots=slots_raw)
         return render(
             request,
             "schedules.html",
@@ -2963,7 +3040,7 @@ def schedules_post(
                 "error": err,
                 "edit": existing_for_update if action == "update" else None,
                 "rows": _schedules_with_counts(),
-                "form_data": f,
+                "form_data": f_out,
             },
             active_page="schedules",
             status_code=400,
@@ -2971,9 +3048,9 @@ def schedules_post(
 
     if action == "update":
         updated = run(
-            "UPDATE schedules SET service=%s, doctor=%s, sched_date=%s, sched_time=%s, place=%s "
+            "UPDATE schedules SET service=%s, doctor=%s, sched_date=%s, sched_time=%s, place=%s, max_slots=%s "
             "WHERE id=%s AND status != 'Cancelled'",
-            (f["service"], f["doctor"], d_obj.isoformat(), time_sql, f["place"], sid),
+            (f["service"], f["doctor"], d_obj.isoformat(), time_sql, f["place"], slots_val, sid),
         )
         if updated == 0:
             flash(request, "Cancelled schedules cannot be edited.", "error")
@@ -3011,41 +3088,56 @@ def schedules_post(
                 flash(request, "Schedule updated.", "msg")
     else:
         insert(
-            "INSERT INTO schedules (service, doctor, sched_date, sched_time, place, status) "
-            "VALUES (%s, %s, %s, %s, %s, 'Active')",
-            (f["service"], f["doctor"], d_obj.isoformat(), time_sql, f["place"]),
+            "INSERT INTO schedules (service, doctor, sched_date, sched_time, place, status, max_slots) "
+            "VALUES (%s, %s, %s, %s, %s, 'Active', %s)",
+            (f["service"], f["doctor"], d_obj.isoformat(), time_sql, f["place"], slots_val),
         )
         flash(request, "Schedule added.", "msg")
     return RedirectResponse("/schedules", status_code=303)
 
 
 # ---------- Schedule Check-Up Queue & Completion Slip ----------
-def _get_schedule_queue_data(sid: int) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]], Dict[str, int]]:
+def _get_schedule_queue_data(sid: int) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]], Dict[str, Any]]:
+    empty_counts: Dict[str, Any] = {
+        "total": 0,
+        "scheduled": 0,
+        "waiting": 0,
+        "done": 0,
+        "no_show": 0,
+        "max_slots": None,
+        "remaining_slots": None,
+    }
     if not _is_valid_id(sid):
-        return None, [], {"total": 0, "scheduled": 0, "waiting": 0, "done": 0, "no_show": 0}
+        return None, [], empty_counts
     schedule = query("SELECT * FROM schedules WHERE id = %s", (sid,), one=True)
     if not schedule:
-        return None, [], {"total": 0, "scheduled": 0, "waiting": 0, "done": 0, "no_show": 0}
+        return None, [], empty_counts
 
     rows = query(
         """
         SELECT sa.id, sa.schedule_id, sa.patient_id, sa.queue_no, sa.status,
                sa.checked_in_at, sa.completed_at, sa.completed_by, sa.visit_id,
                p.full_name, p.birthdate, p.sex, p.address, p.contact, p.email,
-               p.priority_group, p.allergies
+               p.priority_group, p.allergies,
+               v.bp, v.temperature, v.weight_kg, v.disposition, v.referral_details
         FROM schedule_attendance sa
         JOIN patients p ON p.id = sa.patient_id
+        LEFT JOIN visits v ON v.id = sa.visit_id
         WHERE sa.schedule_id = %s
         ORDER BY COALESCE(sa.queue_no, 999999) ASC, sa.id ASC
         """,
         (sid,),
     )
-    counts = {
+    max_slots = int(schedule["max_slots"]) if schedule.get("max_slots") is not None else None
+    remaining_slots = max(0, max_slots - len(rows)) if max_slots is not None else None
+    counts: Dict[str, Any] = {
         "total": len(rows),
         "scheduled": sum(1 for r in rows if r["status"] == "Scheduled"),
         "waiting": sum(1 for r in rows if r["status"] == "Waiting"),
         "done": sum(1 for r in rows if r["status"] == "Done"),
         "no_show": sum(1 for r in rows if r["status"] == "No-Show"),
+        "max_slots": max_slots,
+        "remaining_slots": remaining_slots,
     }
     return schedule, rows, counts
 
@@ -3071,6 +3163,7 @@ def _complete_attendance_record(
     treatment: Optional[str],
     disposition: str,
     follow_up_date: Optional[str],
+    referral_details: Optional[str] = None,
 ) -> Tuple[bool, str, Optional[int]]:
     if schedule.get("status") != "Active":
         return False, "Cannot complete check-ups for a Cancelled schedule.", None
@@ -3101,13 +3194,14 @@ def _complete_attendance_record(
 
     provider = (provider_raw or schedule["doctor"])[:100]
     disp = disposition if disposition in DISPOSITIONS else "Treated & Discharged"
+    ref_clean = (referral_details or "").replace("\x00", "").strip()[:255] or None
 
     visit_id = insert(
         """
         INSERT INTO visits
         (patient_id, schedule_id, visit_date, reason, attending_provider,
-         bp, temperature, weight_kg, diagnosis, treatment, disposition, follow_up_date)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+         bp, temperature, weight_kg, diagnosis, treatment, disposition, referral_details, follow_up_date)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             att["patient_id"],
@@ -3121,6 +3215,7 @@ def _complete_attendance_record(
             diagnosis.replace("\x00", "").strip()[:2000],
             (treatment or "").replace("\x00", "").strip()[:2000] or None,
             disp,
+            ref_clean,
             fup.isoformat() if fup else None,
         ),
     )
@@ -3176,7 +3271,7 @@ def schedule_queue_add_purok(request: Request, sid: int, purok: str = Form("ALL"
     u, resp = require_html_user(request)
     if resp:
         return resp
-    schedule = query("SELECT id, status FROM schedules WHERE id = %s", (sid,), one=True) if _is_valid_id(sid) else None
+    schedule = query("SELECT id, status, max_slots FROM schedules WHERE id = %s", (sid,), one=True) if _is_valid_id(sid) else None
     if not schedule:
         flash(request, "Schedule not found.", "error")
         return RedirectResponse("/schedules", status_code=303)
@@ -3206,11 +3301,21 @@ def schedule_queue_add_purok(request: Request, sid: int, purok: str = Form("ALL"
         (sid,),
     )
     existing_ids = {r["patient_id"] for r in existing_rows}
+    max_slots = int(schedule["max_slots"]) if schedule.get("max_slots") is not None else None
+    remaining = (max_slots - len(existing_ids)) if max_slots is not None else None
+
+    if remaining is not None and remaining <= 0:
+        flash(request, f"Queue is full (capacity limit of {max_slots} slots reached).", "error")
+        return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
     next_no = _next_queue_no(sid)
     added = 0
+    skipped_cap = 0
     for c in candidates:
         if c["id"] in existing_ids:
+            continue
+        if remaining is not None and added >= remaining:
+            skipped_cap += 1
             continue
         run(
             insert_ignore_sql(
@@ -3219,10 +3324,17 @@ def schedule_queue_add_purok(request: Request, sid: int, purok: str = Form("ALL"
             ),
             (sid, c["id"], next_no),
         )
+        existing_ids.add(c["id"])
         next_no += 1
         added += 1
 
-    if added:
+    if added and skipped_cap:
+        flash(
+            request,
+            f"Added {added} verified patient(s) from {label} (stopped at capacity limit of {max_slots}; {skipped_cap} skipped).",
+            "msg",
+        )
+    elif added:
         flash(request, f"Added {added} verified patient(s) from {label} to the queue.", "msg")
     else:
         flash(request, f"No new verified patients from {label} to add (all already queued or none found).", "msg")
@@ -3234,7 +3346,7 @@ def schedule_queue_add_patient(request: Request, sid: int, patient_id: str = For
     u, resp = require_html_user(request)
     if resp:
         return resp
-    schedule = query("SELECT id, status FROM schedules WHERE id = %s", (sid,), one=True) if _is_valid_id(sid) else None
+    schedule = query("SELECT id, status, max_slots FROM schedules WHERE id = %s", (sid,), one=True) if _is_valid_id(sid) else None
     if not schedule:
         flash(request, "Schedule not found.", "error")
         return RedirectResponse("/schedules", status_code=303)
@@ -3265,13 +3377,31 @@ def schedule_queue_add_patient(request: Request, sid: int, patient_id: str = For
         flash(request, f"{patient['full_name']} is already in the queue for this schedule.", "error")
         return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
+    if schedule.get("max_slots") is not None:
+        max_slots = int(schedule["max_slots"])
+        cur_cnt = int(
+            query(
+                "SELECT COUNT(*) AS n FROM schedule_attendance WHERE schedule_id = %s",
+                (sid,),
+                one=True,
+            )["n"]
+        )
+        if cur_cnt >= max_slots:
+            flash(request, f"Queue is full (capacity limit of {max_slots} slots reached).", "error")
+            return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
+
     qno = _next_queue_no(sid)
-    insert(
-        "INSERT INTO schedule_attendance (schedule_id, patient_id, queue_no, status) "
-        "VALUES (%s, %s, %s, 'Scheduled')",
+    rc = run(
+        insert_ignore_sql(
+            "schedule_attendance (schedule_id, patient_id, queue_no, status)",
+            "VALUES (%s, %s, %s, 'Scheduled')",
+        ),
         (sid, pid, qno),
     )
-    flash(request, f"Added {patient['full_name']} to queue as #{qno:02d}.", "msg")
+    if rc == 0:
+        flash(request, f"{patient['full_name']} is already in the queue for this schedule.", "error")
+    else:
+        flash(request, f"Added {patient['full_name']} to queue as #{qno:02d}.", "msg")
     return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
 
@@ -3378,6 +3508,7 @@ def schedule_queue_complete(
     diagnosis: str = Form(""),
     treatment: str = Form(""),
     disposition: str = Form("Treated & Discharged"),
+    referral_details: str = Form(""),
     follow_up_date: str = Form(""),
     send_summary_email: Optional[str] = Form(None),
     include_clinical_details: Optional[str] = Form(None),
@@ -3411,7 +3542,7 @@ def schedule_queue_complete(
         flash(request, "Findings / Diagnosis is required to mark a check-up as Done.", "error")
         return RedirectResponse(f"/schedules/{sid}/queue", status_code=303)
 
-    ok, msg, _visit_id = _complete_attendance_record(
+    ok, msg, visit_id = _complete_attendance_record(
         schedule=schedule,
         att=att,
         completed_by=u["full_name"],
@@ -3423,7 +3554,10 @@ def schedule_queue_complete(
         treatment=treatment,
         disposition=disposition,
         follow_up_date=follow_up_date,
+        referral_details=referral_details,
     )
+    if ok:
+        log_audit(u, "checkup_completed", "visit", visit_id, f"Completed check-up for schedule #{sid} ({schedule['service'][:80]})")
     if ok and send_summary_email:
         p = query("SELECT full_name, email FROM patients WHERE id = %s", (att["patient_id"],), one=True)
         if p:
@@ -3462,7 +3596,7 @@ def schedule_queue_slip(request: Request, sid: int, att_id: int):
         SELECT sa.*, s.service, s.doctor, s.sched_date, s.sched_time, s.place,
                p.full_name, p.birthdate, p.sex, p.address, p.contact, p.priority_group, p.allergies,
                v.visit_date, v.attending_provider, v.bp, v.temperature, v.weight_kg,
-               v.diagnosis, v.treatment, v.disposition, v.follow_up_date
+               v.diagnosis, v.treatment, v.disposition, v.referral_details, v.follow_up_date
         FROM schedule_attendance sa
         JOIN schedules s ON s.id = sa.schedule_id
         JOIN patients p ON p.id = sa.patient_id
@@ -3589,8 +3723,11 @@ def notices_get(
     all_schedules = query("SELECT id, service, sched_date, status FROM schedules ORDER BY sched_date DESC")
     rows = _fetch_filtered_notices(sid, purok, priority_group) if sched else []
     received = sum(1 for r in rows if r["received"])
+    eligible_count = sum(1 for r in rows if r["email"])
+    queued_count = sum(1 for r in rows if r["email_status"] == "Queued")
     sent_count = sum(1 for r in rows if r["email_status"] == "Sent")
     failed_count = sum(1 for r in rows if r["email_status"] == "Failed")
+    not_sent_count = sum(1 for r in rows if r["email_status"] not in ("Queued", "Sent", "Failed"))
 
     return render(
         request,
@@ -3602,8 +3739,11 @@ def notices_get(
             "all_schedules": all_schedules,
             "rows": rows,
             "received": received,
+            "eligible_count": eligible_count,
+            "queued_count": queued_count,
             "sent_count": sent_count,
             "failed_count": failed_count,
+            "not_sent_count": not_sent_count,
             "purok_filter": purok,
             "priority_filter": priority_group,
             "email_configured": bool(_gmail_credentials()[0] and _gmail_credentials()[1]),
@@ -3785,7 +3925,7 @@ def notices_email_selected(
     extra = f" ({skipped_dup} already Sent/Queued skipped.)" if skipped_dup else ""
     flash(
         request,
-        f"Queued {len(sendable_ids)} notice email(s) for background delivery.{extra} Refresh in a few seconds to view Sent/Failed status.",
+        f"Queued {len(sendable_ids)} notice email(s) — status is Queued until SMTP delivery finishes.{extra} Click Refresh Status in a few seconds to confirm Sent or Failed.",
         "msg",
     )
     return RedirectResponse(_notices_redirect_url(sid, purok, priority_group), status_code=303)
@@ -3821,7 +3961,7 @@ def notices_email_unsent(
     background_tasks.add_task(_send_notice_emails_background, sid, unsent_ids)
     flash(
         request,
-        f"Queued {len(unsent_ids)} unsent notice email(s) for background delivery. Refresh in a few seconds to view Sent/Failed status.",
+        f"Queued {len(unsent_ids)} unsent notice email(s) — status is Queued until SMTP delivery finishes. Click Refresh Status in a few seconds to confirm Sent or Failed.",
         "msg",
     )
     return RedirectResponse(_notices_redirect_url(sid, purok, priority_group), status_code=303)
@@ -4092,6 +4232,13 @@ async def import_post(
                     incomplete += 1
                     problems.append(f"Row {i}: could not be saved.")
             result = dict(imported=imported, duplicates=dups, incomplete=incomplete, problems=problems)
+            log_audit(
+                u,
+                "csv_import",
+                "import",
+                None,
+                f"Imported {imported} {kind} row(s) ({dups} duplicates, {incomplete} errors)",
+            )
 
     return render(
         request,
@@ -4104,7 +4251,12 @@ async def import_post(
 
 def _csv_safe(v: Any) -> str:
     s = "" if v is None else str(v)
-    return "'" + s if s and s[0] in "=+-@\t\r" else s
+    if not s:
+        return s
+    stripped = s.lstrip(" \t\r\n")
+    if s[0] in "=+-@\t\r\n" or (stripped and stripped[0] in "=+-@"):
+        return "'" + s
+    return s
 
 
 @app.get("/import/template/{kind}", include_in_schema=False)
@@ -4216,10 +4368,11 @@ def export_csv(request: Request, kind: str):
                 "diagnosis",
                 "treatment",
                 "disposition",
+                "referral_details",
                 "follow_up_date",
             ],
             "SELECT p.full_name, v.visit_date, v.reason, v.attending_provider, v.bp, "
-            "v.temperature, v.weight_kg, v.diagnosis, v.treatment, v.disposition, v.follow_up_date "
+            "v.temperature, v.weight_kg, v.diagnosis, v.treatment, v.disposition, v.referral_details, v.follow_up_date "
             "FROM visits v JOIN patients p ON p.id = v.patient_id ORDER BY v.visit_date DESC, v.id DESC",
         ),
     }
@@ -4308,6 +4461,10 @@ def manage_staff_get(request: Request, q: str = Query("")):
             "WHERE LOWER(status) != 'active' ORDER BY archived_at DESC, full_name"
         )
     codes = query("SELECT id, code, role, is_used, used_by, created_at FROM staff_codes ORDER BY created_at DESC LIMIT 20")
+    audit_logs = query(
+        "SELECT id, user_id, username, action, target_type, target_id, details, created_at "
+        "FROM audit_logs ORDER BY id DESC LIMIT 30"
+    )
     for s in active_staff:
         s["role"] = normalize_role(s.get("role"))
     for s in archived_staff:
@@ -4322,6 +4479,7 @@ def manage_staff_get(request: Request, q: str = Query("")):
             "archived_staff": archived_staff,
             "q": q_clean,
             "codes": codes,
+            "audit_logs": audit_logs,
         },
         active_page="manage_staff",
     )
@@ -4342,7 +4500,8 @@ def manage_staff_post(
     if action == "generate_code":
         code_role = normalize_role(role)
         new_code = "BYG-" + secrets.token_hex(3).upper()
-        insert("INSERT INTO staff_codes (code, role) VALUES (%s, %s)", (new_code, code_role))
+        cid = insert("INSERT INTO staff_codes (code, role) VALUES (%s, %s)", (new_code, code_role))
+        log_audit(u, "staff_code_generated", "staff_code", cid, f"Generated {code_role} signup code")
         flash(request, f"New one-time {code_role} Staff Code generated: {new_code}", "msg")
         return RedirectResponse("/admin/staff", status_code=303)
 
@@ -4362,6 +4521,7 @@ def manage_staff_post(
             flash(request, "Cannot demote the last active Admin account.", "error")
         else:
             run("UPDATE users SET role = %s WHERE id = %s", (new_role, uid))
+            log_audit(u, "staff_role_changed", "staff", uid, f"Changed '{target['full_name']}' role to {new_role}")
             flash(request, f"Updated role for '{target['full_name']}' to {new_role}.", "msg")
     elif action == "deactivate":
         if is_target_admin and is_target_active and _count_active_admins() <= 1:
@@ -4371,9 +4531,11 @@ def manage_staff_post(
                 "UPDATE users SET status = 'Inactive', archived_at = %s WHERE id = %s",
                 (now_str(), uid),
             )
+            log_audit(u, "staff_deactivated", "staff", uid, f"Deactivated '{target['full_name']}'")
             flash(request, f"Staff account '{target['full_name']}' moved to Deactivated Archive.", "msg")
     elif action == "reactivate":
         run("UPDATE users SET status = 'Active', archived_at = NULL WHERE id = %s", (uid,))
+        log_audit(u, "staff_reactivated", "staff", uid, f"Reactivated '{target['full_name']}'")
         flash(request, f"Staff account '{target['full_name']}' reactivated! They can now sign in again.", "msg")
     elif action == "delete":
         if is_target_active:
@@ -4382,6 +4544,7 @@ def manage_staff_post(
             flash(request, "Cannot delete the last Admin account.", "error")
         else:
             run("DELETE FROM users WHERE id = %s AND LOWER(status) != 'active'", (uid,))
+            log_audit(u, "staff_deleted", "staff", uid, f"Permanently deleted archived staff '{target['full_name']}'")
             flash(request, f"Archived staff account '{target['full_name']}' permanently deleted.", "msg")
     return RedirectResponse("/admin/staff", status_code=303)
 
@@ -4768,7 +4931,8 @@ def api_get_patient(
     visits = query(
         """
         SELECT id, visit_date, reason, schedule_id, attending_provider,
-               bp, temperature, weight_kg, diagnosis, treatment, disposition, follow_up_date
+               bp, temperature, weight_kg, diagnosis, treatment, disposition,
+               referral_details, follow_up_date
         FROM visits WHERE patient_id = %s ORDER BY visit_date DESC, id DESC
         """,
         (patient_id,),
@@ -4786,6 +4950,7 @@ def api_get_patient(
         "address": patient["address"],
         "priority_group": patient["priority_group"],
         "allergies": patient["allergies"],
+        "allergy_state": allergy_state(patient["allergies"]),
         "verification_status": patient["verification_status"],
         "rejection_reason": patient["rejection_reason"],
         "visits": [
@@ -4798,9 +4963,11 @@ def api_get_patient(
                 "bp": v["bp"],
                 "temperature": v["temperature"],
                 "weight_kg": v["weight_kg"],
+                "vital_review_flags": evaluate_vital_review_flags(v["bp"], v["temperature"]),
                 "diagnosis": v["diagnosis"],
                 "treatment": v["treatment"],
                 "disposition": v["disposition"],
+                "referral_details": v.get("referral_details"),
                 "follow_up_date": str(v["follow_up_date"]) if v["follow_up_date"] else None,
             }
             for v in visits
@@ -4831,6 +4998,13 @@ def api_verify_patient(
     run(
         "UPDATE patients SET verification_status = %s, rejection_reason = %s WHERE id = %s",
         (payload.status, reason, patient_id),
+    )
+    log_audit(
+        current_user,
+        "patient_verified" if payload.status == "Verified" else "patient_rejected",
+        "patient",
+        patient_id,
+        f"{payload.status} {patient['full_name']} via API",
     )
     notification_queued = False
     notification_note = None
@@ -4903,8 +5077,8 @@ def api_create_patient_visit(
         """
         INSERT INTO visits
         (patient_id, visit_date, reason, attending_provider, bp, temperature,
-         weight_kg, diagnosis, treatment, disposition, follow_up_date)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+         weight_kg, diagnosis, treatment, disposition, referral_details, follow_up_date)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             patient_id,
@@ -4917,8 +5091,16 @@ def api_create_patient_visit(
             (payload.diagnosis or "").strip() or None,
             (payload.treatment or "").strip() or None,
             payload.disposition,
+            (payload.referral_details or "").strip()[:255] or None,
             payload.follow_up_date.isoformat() if payload.follow_up_date else None,
         ),
+    )
+    log_audit(
+        current_user,
+        "visit_recorded",
+        "visit",
+        vid,
+        f"API walk-in visit for {patient['full_name']} ({payload.reason[:80]})",
     )
     return {
         "id": vid,
@@ -4926,6 +5108,8 @@ def api_create_patient_visit(
         "visit_date": payload.visit_date.isoformat(),
         "reason": payload.reason,
         "disposition": payload.disposition,
+        "referral_details": payload.referral_details,
+        "vital_review_flags": evaluate_vital_review_flags(payload.bp, payload.temperature),
     }
 
 
@@ -4936,12 +5120,13 @@ def api_create_patient_visit(
 )
 def api_delete_patient(
     patient_id: int = FastAPIPath(..., ge=1, le=MAX_DB_INT),
-    _admin_user: Dict[str, Any] = Depends(require_api_admin),
+    admin_user: Dict[str, Any] = Depends(require_api_admin),
 ):
     patient = query("SELECT id, full_name FROM patients WHERE id = %s", (patient_id,), one=True)
     if not patient:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
     run("DELETE FROM patients WHERE id = %s", (patient_id,))
+    log_audit(admin_user, "patient_deleted", "patient", patient_id, f"Deleted {patient['full_name']}")
     return {"deleted": True, "id": patient_id, "full_name": patient["full_name"]}
 
 
@@ -4963,6 +5148,7 @@ def api_list_schedules(
             "sched_time": t12(r["sched_time"]),
             "place": r["place"],
             "status": r["status"],
+            "max_slots": int(r["max_slots"]) if r.get("max_slots") is not None else None,
             "queue_total": int(r["queue_total"] or 0),
             "queue_done": int(r["queue_done"] or 0),
         }
@@ -4993,14 +5179,15 @@ def api_create_schedule(
         )
 
     sid = insert(
-        "INSERT INTO schedules (service, doctor, sched_date, sched_time, place, status) "
-        "VALUES (%s, %s, %s, %s, %s, 'Active')",
+        "INSERT INTO schedules (service, doctor, sched_date, sched_time, place, status, max_slots) "
+        "VALUES (%s, %s, %s, %s, %s, 'Active', %s)",
         (
             payload.service,
             payload.doctor,
             payload.sched_date.isoformat(),
             payload.sched_time,
             payload.place,
+            payload.max_slots,
         ),
     )
     return {
@@ -5011,6 +5198,7 @@ def api_create_schedule(
         "sched_time": t12(payload.sched_time),
         "place": payload.place,
         "status": "Active",
+        "max_slots": payload.max_slots,
     }
 
 
@@ -5021,12 +5209,13 @@ def api_create_schedule(
 )
 def api_delete_schedule(
     schedule_id: int = FastAPIPath(..., ge=1, le=MAX_DB_INT),
-    _admin_user: Dict[str, Any] = Depends(require_api_admin),
+    admin_user: Dict[str, Any] = Depends(require_api_admin),
 ):
     schedule = query("SELECT id, service FROM schedules WHERE id = %s", (schedule_id,), one=True)
     if not schedule:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Schedule not found.")
     run("DELETE FROM schedules WHERE id = %s", (schedule_id,))
+    log_audit(admin_user, "schedule_deleted", "schedule", schedule_id, f"Deleted '{schedule['service']}'")
     return {"deleted": True, "id": schedule_id, "service": schedule["service"]}
 
 
@@ -5063,6 +5252,8 @@ def api_get_schedule_queue(
                 "completed_at": str(r["completed_at"]) if r["completed_at"] else None,
                 "completed_by": r["completed_by"],
                 "visit_id": r["visit_id"],
+                "vital_review_flags": evaluate_vital_review_flags(r.get("bp"), r.get("temperature")),
+                "referral_details": r.get("referral_details"),
             }
         )
 
@@ -5075,6 +5266,7 @@ def api_get_schedule_queue(
             "sched_time": t12(schedule["sched_time"]),
             "place": schedule["place"],
             "status": schedule["status"],
+            "max_slots": int(schedule["max_slots"]) if schedule.get("max_slots") is not None else None,
         },
         "counts": counts,
         "queue": serialized,
@@ -5120,9 +5312,17 @@ def api_complete_schedule_checkup(
         treatment=payload.treatment,
         disposition=payload.disposition,
         follow_up_date=payload.follow_up_date.isoformat() if payload.follow_up_date else None,
+        referral_details=payload.referral_details,
     )
     if not ok:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=msg)
+    log_audit(
+        current_user,
+        "checkup_completed",
+        "visit",
+        visit_id,
+        f"API check-up completed for schedule #{schedule_id} ({schedule['service'][:80]})",
+    )
 
     summary_email_queued = False
     if payload.send_summary_email:
@@ -5154,6 +5354,8 @@ def api_complete_schedule_checkup(
         "visit_id": visit_id,
         "completed_by": current_user["full_name"],
         "summary_email_queued": summary_email_queued,
+        "referral_details": payload.referral_details,
+        "vital_review_flags": evaluate_vital_review_flags(payload.bp, payload.temperature),
         "message": msg,
     }
 
@@ -5226,8 +5428,37 @@ def api_email_schedule_notices(
         "skipped": skipped_dup,
         "schedule_id": schedule_id,
         "notice_ids": sendable_ids,
-        "message": "Notices queued for background email delivery.",
+        "message": "Notices queued for background email delivery (status is Queued until SMTP finishes).",
     }
+
+
+@app.get(
+    "/api/audit-logs",
+    tags=["Governance"],
+    summary="List recent lightweight clinical & security audit log events (Admin only)",
+)
+def api_list_audit_logs(
+    limit: int = Query(default=50, ge=1, le=200),
+    _admin_user: Dict[str, Any] = Depends(require_api_admin),
+):
+    rows = query(
+        "SELECT id, user_id, username, action, target_type, target_id, details, created_at "
+        "FROM audit_logs ORDER BY id DESC LIMIT %s",
+        (limit,),
+    )
+    return [
+        {
+            "id": r["id"],
+            "user_id": r["user_id"],
+            "username": r["username"],
+            "action": r["action"],
+            "target_type": r["target_type"],
+            "target_id": r["target_id"],
+            "details": r["details"],
+            "created_at": str(r["created_at"]),
+        }
+        for r in rows
+    ]
 
 
 if __name__ == "__main__":

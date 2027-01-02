@@ -84,10 +84,12 @@
   {% if rows %}
     <!-- Summary + Bulk Action Bar -->
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; background:#f4f8f7; padding:12px 14px; border-radius:10px; margin-bottom:14px;">
-      <div style="font-size:13px; color:#333; display:flex; gap:14px; flex-wrap:wrap;">
-        <span><strong>Showing:</strong> {{ rows|length }}</span>
+      <div style="font-size:13px; color:#333; display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
+        <span><strong>Total Shown:</strong> {{ rows|length }}</span>
+        <span><strong>Eligible (With Email):</strong> <span style="color:#124578; font-weight:600;">{{ eligible_count }}</span></span>
         <span><strong>Selected:</strong> <span id="selectedCount">0</span></span>
-        <span><strong>Emails Sent:</strong> <span style="color:#1b7a65; font-weight:600;">{{ sent_count }}</span></span>
+        <span><strong>Queued:</strong> <span style="color:#1f6fb2; font-weight:600;">{{ queued_count }}</span></span>
+        <span><strong>Sent:</strong> <span style="color:#1b7a65; font-weight:600;">{{ sent_count }}</span></span>
         <span><strong>Failed:</strong> <span style="color:#c0392b; font-weight:600;">{{ failed_count }}</span></span>
         <span><strong>Received:</strong> {{ received }}/{{ rows|length }}</span>
       </div>

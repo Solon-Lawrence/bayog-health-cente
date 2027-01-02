@@ -173,6 +173,40 @@
   </div>
 </div>
 
+<!-- Recent Audit Log (Admin Governance) -->
+<div class="card">
+  <h3 style="margin-top:0; color:#123d32;">Recent Audit Log (Last {{ audit_logs|length }} Events)</h3>
+  <p style="margin:0 0 10px; font-size:12.5px; color:#52615d;">Tracks verification, allergy edits, visit completions, imports, schedule cancellations, and staff changes. Passwords and OTPs are never logged.</p>
+  {% if audit_logs %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Timestamp</th>
+            <th>Staff User</th>
+            <th>Action</th>
+            <th>Target</th>
+            <th>Details</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for a in audit_logs %}
+          <tr>
+            <td style="white-space:nowrap; font-size:12.5px;">{{ a.created_at }}</td>
+            <td><strong>{{ a.username or ('User #' ~ a.user_id if a.user_id else 'System') }}</strong></td>
+            <td><span class="badge badge-gray">{{ a.action }}</span></td>
+            <td style="white-space:nowrap; font-size:12.5px;">{{ a.target_type }}{% if a.target_id %} #{{ a.target_id }}{% endif %}</td>
+            <td style="font-size:13px;">{{ a.details or '—' }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p style="color:#52615d; font-size:13.5px;">No audit events recorded yet.</p>
+  {% endif %}
+</div>
+
 <script>
   function confirmStaffAction(form) {
     var msg = form.getAttribute("data-confirm-msg") || "Confirm this action?";
