@@ -732,7 +732,20 @@ DEFAULT_ADMIN_PASSWORD_HASH = "$2y$12$AiQEugISqLVAH/vFuWp3N.gZm5zgkQdq07VTT8TjF8
 _LEGACY_BROKEN_ADMIN_HASH = "$2y$10$UfGmDX8BKdlUurCliyRiqembDXdTVOZiWvjqwysnTF39lE7USKAwq"
 
 
+def _should_seed_demo_defaults() -> bool:
+    """
+    In default BAYOG_DB_MODE=auto (or sqlite), seed demo data & default admin on an empty DB.
+    In strict clinic mode (BAYOG_DB_MODE=mysql), skip automatic demo/default-admin seeding
+    unless BAYOG_SEED_DEMO=1 is explicitly set (use create_admin.py for clinic deployments).
+    """
+    if _resolve_db_mode() == "mysql":
+        return os.getenv("BAYOG_SEED_DEMO", "0").strip().lower() in ("1", "true", "yes", "on")
+    return True
+
+
 def _seed_defaults_if_empty() -> None:
+    if not _should_seed_demo_defaults():
+        return
     from datetime import date as _date
 
     # Repair legacy broken admin seed hash if untouched, without affecting custom passwords

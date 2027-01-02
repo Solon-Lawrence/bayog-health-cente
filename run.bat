@@ -46,7 +46,7 @@ echo.
 REM Open the browser automatically after 2 seconds so double-clicking run.bat launches the app
 start "" /b cmd /c "timeout /t 2 /nobreak >nul & start http://localhost:8000"
 
-"%PY%" -m uvicorn main:app --host 0.0.0.0 --port 8000
+"%PY%" -m uvicorn main:app --host 127.0.0.1 --port 8000
 echo.
 echo Server stopped.
 pause

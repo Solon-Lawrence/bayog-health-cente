@@ -54,8 +54,8 @@ Built for **IT 373 – Web Systems and Technology 2** to replace manual paper lo
 
 ### 1. Clone the Repository
 ```powershell
-git clone [https://github.com/Solon-Lawrence/bayog-health-center.git](https://github.com/Solon-Lawrence/bayog-health-center.git)
-cd bayog-health-center
+git clone https://github.com/Solon-Lawrence/bayog-health-cente.git
+cd bayog-health-cente
 ```
 
 ### 2. Create Virtual Environment & Install Dependencies

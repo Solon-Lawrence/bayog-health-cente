@@ -465,7 +465,7 @@ def log_audit(
     try:
         uid = int(user["id"]) if (user and user.get("id") is not None) else None
         uname = str(user.get("username") or "")[:50] if user else None
-        safe_details = (details or "").replace("\x00", "").strip()[:1500] or None
+        safe_details = (details or "").replace("\x00", "").strip()[:4000] or None
         insert(
             "INSERT INTO audit_logs (user_id, username, action, target_type, target_id, details, created_at) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s)",
@@ -2501,6 +2501,11 @@ def patient_verify_post(
     u, resp = require_html_user(request)
     if resp:
         return resp
+    if not is_admin_role(u["role"]):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin access only: only an Admin can verify pending resident registrations.",
+        )
     safe_next = next_status if next_status in ("Verified", "Pending", "Rejected") else "Pending"
     p = (
         query(
@@ -2811,11 +2816,11 @@ def _build_visit_amendment_diff(
         old_s = "" if old_raw is None else str(old_raw).strip()
         new_s = "" if new_raw is None else str(new_raw).strip()
         if old_s != new_s:
-            old_disp = old_s[:80] if old_s else "(empty)"
-            new_disp = new_s[:80] if new_s else "(empty)"
+            old_disp = old_s[:500] if old_s else "(empty)"
+            new_disp = new_s[:500] if new_s else "(empty)"
             diffs.append(f'{fld}: "{old_disp}" -> "{new_disp}"')
     changes_str = "; ".join(diffs) if diffs else "no field changes"
-    return f"Reason: {amendment_reason} | {changes_str}"[:1500]
+    return f"Reason: {amendment_reason} | {changes_str}"[:4000]
 
 
 @app.post("/patients/{pid}", response_class=HTMLResponse, dependencies=[Depends(verify_csrf)], include_in_schema=False)
@@ -3568,6 +3573,8 @@ def _complete_attendance_record(
 
     if att["status"] == "Done" or att.get("visit_id"):
         return False, "Check-up is already marked as Done for this patient (duplicate check-up prevented).", None
+    if att["status"] == "No-Show":
+        return False, "Cannot complete check-up for a 'No-Show' patient. Please check the patient in first.", None
 
     provider_raw = clean_name((attending_provider or "").replace("\x00", ""))[:100]
     if provider_raw and not is_valid_person_name(provider_raw):
@@ -3966,7 +3973,9 @@ def schedule_queue_triage(
         """
         UPDATE schedule_attendance
         SET status = %s, checked_in_at = %s,
-            triage_bp = %s, triage_temperature = %s, triage_weight_kg = %s,
+            triage_bp = COALESCE(%s, triage_bp),
+            triage_temperature = COALESCE(%s, triage_temperature),
+            triage_weight_kg = COALESCE(%s, triage_weight_kg),
             triage_recorded_by = %s, triage_recorded_at = %s
         WHERE id = %s
         """,
@@ -5527,13 +5536,13 @@ def api_get_patient(
 @app.put(
     "/api/patients/{patient_id}/verify",
     tags=["Patients"],
-    summary="Approve or reject a pending resident registration",
+    summary="Approve or reject a pending resident registration (Admin only)",
 )
 def api_verify_patient(
     payload: PatientVerifyRequest,
     background_tasks: BackgroundTasks,
     patient_id: int = FastAPIPath(..., ge=1, le=MAX_DB_INT),
-    current_user: Dict[str, Any] = Depends(require_api_user),
+    current_user: Dict[str, Any] = Depends(require_api_admin),
 ):
     patient = query(
         "SELECT id, full_name, email, verification_status, preferred_schedule_id FROM patients WHERE id = %s",
@@ -6027,7 +6036,8 @@ def api_triage_schedule_patient(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot record triage on a Cancelled schedule.")
 
     att = query(
-        "SELECT id, status, checked_in_at FROM schedule_attendance WHERE schedule_id = %s AND patient_id = %s",
+        "SELECT id, status, checked_in_at, triage_bp, triage_temperature, triage_weight_kg "
+        "FROM schedule_attendance WHERE schedule_id = %s AND patient_id = %s",
         (schedule_id, patient_id),
         one=True,
     )
@@ -6043,12 +6053,17 @@ def api_triage_schedule_patient(
         """
         UPDATE schedule_attendance
         SET status = %s, checked_in_at = %s,
-            triage_bp = %s, triage_temperature = %s, triage_weight_kg = %s,
+            triage_bp = COALESCE(%s, triage_bp),
+            triage_temperature = COALESCE(%s, triage_temperature),
+            triage_weight_kg = COALESCE(%s, triage_weight_kg),
             triage_recorded_by = %s, triage_recorded_at = %s
         WHERE id = %s
         """,
         (next_status, checked_in, payload.bp, payload.temperature, payload.weight_kg, current_user["full_name"][:100], ts, att["id"]),
     )
+    final_bp = payload.bp if payload.bp is not None else att.get("triage_bp")
+    final_temp = payload.temperature if payload.temperature is not None else att.get("triage_temperature")
+    final_wt = payload.weight_kg if payload.weight_kg is not None else att.get("triage_weight_kg")
     log_audit(
         current_user,
         "triage_recorded",
@@ -6061,11 +6076,11 @@ def api_triage_schedule_patient(
         "schedule_id": schedule_id,
         "patient_id": patient_id,
         "status": next_status,
-        "triage_bp": payload.bp,
-        "triage_temperature": payload.temperature,
-        "triage_weight_kg": payload.weight_kg,
+        "triage_bp": final_bp,
+        "triage_temperature": final_temp,
+        "triage_weight_kg": final_wt,
         "triage_recorded_by": current_user["full_name"],
-        "vital_review_flags": evaluate_vital_review_flags(payload.bp, payload.temperature),
+        "vital_review_flags": evaluate_vital_review_flags(final_bp, final_temp),
     }
 
 
@@ -6094,6 +6109,11 @@ def api_complete_schedule_checkup(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Patient is not currently in this schedule's queue.",
+        )
+    if att.get("status") == "No-Show":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot complete check-up for a 'No-Show' patient. Please check the patient in first.",
         )
 
     ok, msg, visit_id = _complete_attendance_record(
