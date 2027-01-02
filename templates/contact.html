@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Contact the Health Center - Barangay Bayog Health Center</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; }
+    html { font-size: 16px; -webkit-text-size-adjust: 100%; overflow-x: hidden; }
+    body {
+      margin: 0; font-family: 'Poppins', 'Segoe UI', Arial, sans-serif;
+      background: #f4f7f6; color: #1d2926; min-height: 100vh;
+      font-size: 16px; line-height: 1.5; overflow-x: hidden;
+    }
+    a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 3px solid #1b7a65; outline-offset: 2px;
+    }
+    .hero {
+      background: linear-gradient(135deg, #123d32 0%, #1b7a65 100%);
+      color: #fff; padding: 16px 16px;
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+    }
+    .hero-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .hero-brand img { width: 46px; height: 46px; object-fit: contain; background: #fff; border-radius: 50%; padding: 3px; flex-shrink: 0; }
+    .hero-brand h1 { margin: 0; font-size: 18px; font-weight: 700; line-height: 1.25; }
+    .hero-brand p { margin: 2px 0 0; font-size: 13px; color: #d4efe7; }
+    .hero-actions { display: flex; gap: 8px; flex-wrap: wrap; width: 100%; }
+    .staff-link {
+      flex: 1 1 auto; justify-content: center; background: rgba(255,255,255,0.16); color: #fff; text-decoration: none;
+      padding: 9px 12px; border-radius: 999px; font-size: 14px; font-weight: 600;
+      border: 1px solid rgba(255,255,255,0.38); min-height: 44px; display: inline-flex; align-items: center; text-align: center;
+    }
+    .container { max-width: 1000px; margin: 16px auto; padding: 0 12px 32px; display: grid; grid-template-columns: 1fr; gap: 16px; }
+    .card { background: #fff; padding: 18px 15px; border-radius: 14px; border: 1px solid #dce5e2; box-shadow: 0 3px 12px rgba(18,61,50,0.06); min-width: 0; }
+    .card h2 { margin: 0 0 4px; color: #123d32; font-size: 20px; font-weight: 700; }
+    .card .sub { margin: 0 0 14px; font-size: 14px; color: #52615d; }
+    .emergency-box {
+      background: #fff5f5; border: 2px solid #b42318; border-left-width: 8px; border-radius: 10px;
+      padding: 14px 16px; color: #5a0f0a; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere;
+    }
+    .emergency-box strong { display: block; color: #8a1a10; font-size: 16px; letter-spacing: 0.02em; margin-bottom: 4px; }
+    label { display: block; font-size: 14px; font-weight: 600; margin: 12px 0 4px; color: #123d32; }
+    input[type="text"], select, textarea {
+      width: 100%; padding: 12px 14px; font-size: 16px; font-family: inherit; color: #1d2926;
+      border: 1px solid #b7c9c4; border-radius: 10px; background: #fff;
+    }
+    textarea { min-height: 130px; resize: vertical; }
+    .hint { display: block; font-size: 13px; color: #52615d; margin-top: 3px; }
+    .btn-submit {
+      width: 100%; margin-top: 18px; padding: 14px; font-size: 16px; font-weight: 700; font-family: inherit;
+      color: #fff; background: #1b7a65; border: 0; border-radius: 10px; cursor: pointer; min-height: 48px;
+    }
+    .btn-submit:hover { background: #156653; }
+    .btn-submit:disabled { opacity: 0.7; cursor: not-allowed; }
+    .error { background: #fdecec; border: 1px solid #e3a3a3; color: #7a1d1d; padding: 11px 13px; border-radius: 10px; font-size: 14.5px; margin-bottom: 12px; }
+    .success { background: #e7f6f1; border: 1px solid #9fd3c3; color: #0f4a3a; padding: 12px 14px; border-radius: 10px; font-size: 15px; margin-bottom: 12px; }
+    .info-list { list-style: none; margin: 0; padding: 0; }
+    .info-list li { font-size: 15px; color: #2d4941; margin-bottom: 10px; overflow-wrap: anywhere; }
+    .info-list .lbl { display: block; font-size: 12.5px; font-weight: 700; color: #1b7a65; text-transform: uppercase; letter-spacing: 0.03em; }
+    .info-list a { color: #123d32; font-weight: 600; }
+    @media (min-width: 861px) {
+      .hero { padding: 18px 22px; }
+      .hero-actions { width: auto; }
+      .container { grid-template-columns: 1.15fr 0.85fr; gap: 22px; padding: 0 16px 40px; margin: 22px auto; }
+      .emergency-box-wrap { grid-column: 1 / -1; }
+      .card { padding: 24px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-brand">
+      <img src="/static/images/logo.png" alt="Barangay Bayog Health Center logo">
+      <div>
+        <h1>Barangay Bayog Health Center</h1>
+        <p>Resident Help &amp; Inquiry Desk</p>
+      </div>
+    </div>
+    <div class="hero-actions">
+      <a href="/resident-register" class="staff-link">Resident Registration →</a>
+      <a href="/resident-status" class="staff-link">Check Status →</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="emergency-box-wrap">
+      <div class="emergency-box" role="note">
+        <strong>MEDICAL EMERGENCY NOTICE:</strong>
+        This form is for non-medical inquiries only. For urgent or life-threatening emergencies, do NOT wait online&mdash;go immediately to Barangay Bayog Health Center, the nearest hospital, or call 911.
+      </div>
+    </div>
+
+    <section class="card" aria-labelledby="inqTitle">
+      <h2 id="inqTitle">Send an Inquiry</h2>
+      <p class="sub">Registration typos, missing notices, schedule questions, and other non-medical concerns.</p>
+
+      {% if error %}<div class="error" role="alert"><strong>Please check your entry:</strong> {{ error }}</div>{% endif %}
+      {% if success %}<div class="success" role="status"><strong>Inquiry received.</strong> {{ success }}</div>{% endif %}
+
+      {% set fd = form_data or {} %}
+      <form method="POST" action="/contact" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+        <label for="full_name">Full Name</label>
+        <input type="text" id="full_name" name="full_name" maxlength="100" autocomplete="name" value="{{ fd.get('full_name', '') }}" required>
+
+        <label for="purok">Purok</label>
+        <select id="purok" name="purok" required>
+          <option value="">-- Select your Purok --</option>
+          {% for p in purok_options %}
+            <option value="{{ p }}" {{ 'selected' if fd.get('purok') == p }}>{{ p }}</option>
+          {% endfor %}
+        </select>
+
+        <label for="contact">Contact Number or Email</label>
+        <input type="text" id="contact" name="contact" maxlength="100" autocomplete="off" inputmode="email" placeholder="09XXXXXXXXX or name@example.com" value="{{ fd.get('contact', '') }}" required>
+        <span class="hint">So staff can reach you about your concern.</span>
+
+        <label for="category">Category</label>
+        <select id="category" name="category" required>
+          <option value="">-- Select a category --</option>
+          {% for c in inquiry_categories %}
+            <option value="{{ c }}" {{ 'selected' if fd.get('category') == c }}>{{ c }}</option>
+          {% endfor %}
+        </select>
+
+        <label for="message">Concern / Message</label>
+        <textarea id="message" name="message" maxlength="1000" minlength="10" required>{{ fd.get('message', '') }}</textarea>
+        <span class="hint">10 to 1000 characters. Do not include medical details or passwords.</span>
+
+        <button type="submit" class="btn-submit" data-loading-text="Sending…">Submit Inquiry</button>
+      </form>
+    </section>
+
+    <aside class="card" aria-labelledby="clinicTitle">
+      <h2 id="clinicTitle">Clinic Information</h2>
+      <p class="sub">Barangay Bayog Health Center</p>
+      <ul class="info-list">
+        <li><span class="lbl">Location</span>Barangay Bayog Health Center, Brgy. Bayog</li>
+        <li><span class="lbl">Clinic Hours</span>Monday &ndash; Friday, 8:00 AM &ndash; 5:00 PM</li>
+        <!-- TODO: replace the placeholder phone number and email with the real Barangay Bayog Health Center details -->
+        <li><span class="lbl">Contact Number / Email</span>
+          <a href="tel:0320000000">(032) 000-0000</a><br>
+          <a href="mailto:bayog.healthcenter@example.com">bayog.healthcenter@example.com</a></li>
+      </ul>
+    </aside>
+  </main>
+
+  <script>
+    document.addEventListener("submit", function (e) {
+      var form = e.target;
+      if (!form || (form.method || "").toUpperCase() !== "POST" || e.defaultPrevented) return;
+      if (form.dataset.submitting === "1") { e.preventDefault(); return; }
+      form.dataset.submitting = "1";
+      form.querySelectorAll('button[type="submit"]').forEach(function (b) {
+        b.disabled = true;
+        b.textContent = b.getAttribute("data-loading-text") || "Sending…";
+      });
+    });
+  </script>
+</body>
+</html>

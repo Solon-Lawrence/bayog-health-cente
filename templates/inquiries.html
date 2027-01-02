@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block body %}
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+  <div>
+    <h1 style="margin:0 0 5px 0; font-size:30px; font-weight:600; color:#1b7a65;">Resident Inquiries</h1>
+    <p style="margin:0; color:#777;">Non-medical concerns submitted through the public Contact page.</p>
+  </div>
+</div>
+
+<div class="card">
+  <div class="tab-bar" style="margin:0 0 14px;">
+    {% for tab in ['Open', 'Resolved', 'All'] %}
+      <a href="/inquiries?status={{ tab }}" class="tab-pill {{ 'active' if status_filter == tab }}">
+        {{ tab }} <span class="cnt">{{ counts[tab] }}</span>
+      </a>
+    {% endfor %}
+  </div>
+
+  {% if rows %}
+    {% for r in rows %}
+      <div style="border:1px solid #dce5e2; border-radius:10px; padding:14px; margin-bottom:12px; overflow-wrap:anywhere;">
+        <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; align-items:center;">
+          <strong>{{ r.full_name }}</strong>
+          <span class="badge {{ 'badge-amber' if r.status == 'Open' else 'badge-green' }}">{{ r.status }}</span>
+        </div>
+        <div style="font-size:13px; color:#555; margin:4px 0 8px;">
+          {{ r.category }} &bull; {{ r.purok }} &bull; {{ r.contact }} &bull; {{ r.created_at }}
+        </div>
+        <div style="white-space:pre-wrap; font-size:14.5px;">{{ r.message }}</div>
+
+        {% if r.status == 'Open' %}
+          <form method="POST" action="/inquiries/{{ r.id }}/resolve" style="margin-top:10px;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="next_status" value="{{ status_filter }}">
+            <label for="notes_{{ r.id }}" style="font-size:13px;">Resolution note (optional)</label>
+            <textarea id="notes_{{ r.id }}" name="staff_notes" rows="2" maxlength="1000" placeholder="e.g. Corrected birthdate after verifying with resident."></textarea>
+            <button type="submit" class="btn-sm" data-loading-text="Saving…">Mark as Resolved</button>
+          </form>
+        {% else %}
+          <div style="margin-top:10px; font-size:13px; color:#444; background:#eef6f4; border-radius:8px; padding:8px 10px;">
+            Resolved by <strong>{{ r.resolved_by or '—' }}</strong> on {{ r.resolved_at or '—' }}.
+            {% if r.staff_notes %}<div style="margin-top:4px; white-space:pre-wrap;">Note: {{ r.staff_notes }}</div>{% endif %}
+          </div>
+        {% endif %}
+      </div>
+    {% endfor %}
+  {% else %}
+    <p style="color:#666; text-align:center; padding:18px;">No {{ status_filter|lower if status_filter != 'All' else '' }} inquiries to show.</p>
+  {% endif %}
+</div>
+{% endblock %}

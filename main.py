@@ -498,6 +498,14 @@ def get_pending_patient_count() -> int:
         return 0
 
 
+def get_open_inquiry_count() -> int:
+    try:
+        row = query("SELECT COUNT(*) AS n FROM resident_inquiries WHERE status = 'Open'", one=True)
+        return int(row["n"]) if row else 0
+    except Exception:
+        return 0
+
+
 STAFF_ROLES = ("Admin", "Doctor", "Nurse", "BHW")
 
 
@@ -542,6 +550,7 @@ def render(
         "flashes": pop_flashes(request),
         "active_page": active_page,
         "pending_count": get_pending_patient_count(),
+        "open_inquiry_count": get_open_inquiry_count() if request.session.get("user_id") else 0,
         "priority_groups": PRIORITY_GROUPS,
         "dispositions": DISPOSITIONS,
         "purok_options": PUROK_OPTIONS,
@@ -2082,6 +2091,7 @@ def _get_dashboard_stats() -> Dict[str, Any]:
             "SELECT COUNT(*) AS n FROM patients WHERE verification_status = 'Pending'",
             one=True,
         )["n"],
+        "open_inquiries": get_open_inquiry_count(),
         "completed_checkups": query(
             "SELECT COUNT(*) AS n FROM schedule_attendance WHERE status = 'Done'",
             one=True,
@@ -3450,6 +3460,162 @@ def schedules_post(
         )
         flash(request, "Schedule added.", "msg")
     return RedirectResponse("/schedules", status_code=303)
+
+
+# ---------- Resident Help & Inquiry Desk ----------
+INQUIRY_CATEGORIES = (
+    "Registration Correction",
+    "Schedule Question",
+    "Notice / Email Issue",
+    "Other Non-Medical Concern",
+)
+
+
+def _render_contact(request: Request, *, error: str = "", success: str = "", form_data=None, status_code: int = 200):
+    return render(
+        request,
+        "contact.html",
+        {
+            "error": error,
+            "success": success,
+            "form_data": form_data or {},
+            "inquiry_categories": INQUIRY_CATEGORIES,
+        },
+        status_code=status_code,
+    )
+
+
+@app.get("/contact", response_class=HTMLResponse, include_in_schema=False)
+def contact_get(request: Request):
+    return _render_contact(request)
+
+
+@app.post("/contact", response_class=HTMLResponse, dependencies=[Depends(verify_csrf)], include_in_schema=False)
+def contact_post(
+    request: Request,
+    full_name: str = Form(""),
+    purok: str = Form(""),
+    contact: str = Form(""),
+    category: str = Form(""),
+    message: str = Form(""),
+):
+    ip = _client_ip(request)
+    limited, retry_after = _rate_limiter.check_and_record(
+        "contact_inquiry", ip, max_requests=5, window_seconds=600
+    )
+    if limited:
+        return _render_contact(
+            request,
+            error=f"Too many inquiries from your network. Please wait {retry_after} seconds before trying again.",
+            status_code=429,
+        )
+
+    name_clean = clean_name(full_name.replace("\x00", ""))
+    purok_clean = normalize_purok_address(purok)
+    contact_raw = contact.replace("\x00", "").strip()
+    category_clean = category.strip()
+    message_clean = message.replace("\x00", "").strip()
+    contact_norm = normalize_ph_mobile(contact_raw) if contact_raw else None
+
+    form_data = {
+        "full_name": name_clean,
+        "purok": purok_clean,
+        "contact": contact_raw[:100],
+        "category": category_clean,
+        "message": message_clean[:1000],
+    }
+
+    error = ""
+    if not name_clean or not is_valid_person_name(name_clean) or len(name_clean) > 100:
+        error = "Please enter your full name (at least 2 letters, 100 characters or fewer)."
+    elif purok_clean not in PUROK_OPTIONS:
+        error = "Please choose your Purok (Purok 1 to Purok 10)."
+    elif not contact_raw or len(contact_raw) > 100:
+        error = "Please enter a contact number or email address."
+    elif not contact_norm and not is_valid_email(contact_raw):
+        error = "Contact must be a valid Philippine mobile number (09XXXXXXXXX) or a valid email address."
+    elif category_clean not in INQUIRY_CATEGORIES:
+        error = "Please choose a valid category."
+    elif len(message_clean) < 10:
+        error = "Please describe your concern in at least 10 characters."
+    elif len(message_clean) > 1000:
+        error = "Your message must be 1000 characters or fewer."
+
+    if error:
+        return _render_contact(request, error=error, form_data=form_data, status_code=400)
+
+    insert(
+        "INSERT INTO resident_inquiries (full_name, purok, contact, category, message, status, created_at) "
+        "VALUES (%s, %s, %s, %s, %s, 'Open', %s)",
+        (name_clean, purok_clean, contact_norm or contact_raw, category_clean, message_clean, now_str()),
+    )
+    return _render_contact(
+        request,
+        success=(
+            "Your inquiry was received. Clinic staff will review it. "
+            "Please keep your contact details reachable; staff may reach out to you."
+        ),
+    )
+
+
+@app.get("/inquiries", response_class=HTMLResponse, include_in_schema=False)
+def inquiries_get(request: Request, status_filter: str = Query("Open", alias="status")):
+    u, resp = require_html_user(request)
+    if resp:
+        return resp
+    sf = status_filter if status_filter in ("Open", "Resolved", "All") else "Open"
+    if sf == "All":
+        rows = query("SELECT * FROM resident_inquiries ORDER BY id DESC LIMIT 500")
+    else:
+        rows = query(
+            "SELECT * FROM resident_inquiries WHERE status = %s ORDER BY id DESC LIMIT 500", (sf,)
+        )
+    counts = {"Open": 0, "Resolved": 0}
+    for r in query("SELECT status, COUNT(*) AS n FROM resident_inquiries GROUP BY status"):
+        if r["status"] in counts:
+            counts[r["status"]] = int(r["n"])
+    counts["All"] = counts["Open"] + counts["Resolved"]
+    return render(
+        request,
+        "inquiries.html",
+        {"rows": rows, "counts": counts, "status_filter": sf},
+        active_page="inquiries",
+    )
+
+
+@app.post("/inquiries/{inq_id}/resolve", dependencies=[Depends(verify_csrf)], include_in_schema=False)
+def inquiry_resolve_post(
+    request: Request,
+    inq_id: int,
+    staff_notes: str = Form(""),
+    next_status: str = Form("Open"),
+):
+    u, resp = require_html_user(request)
+    if resp:
+        return resp
+    safe_next = next_status if next_status in ("Open", "Resolved", "All") else "Open"
+    row = (
+        query("SELECT id, status FROM resident_inquiries WHERE id = %s", (inq_id,), one=True)
+        if _is_valid_id(inq_id)
+        else None
+    )
+    if not row:
+        flash(request, "Inquiry not found.", "error")
+    elif row["status"] == "Resolved":
+        flash(request, "This inquiry is already resolved; no changes were made.", "error")
+    else:
+        notes_clean = staff_notes.replace("\x00", "").strip()[:1000] or None
+        updated = run(
+            "UPDATE resident_inquiries SET status = 'Resolved', staff_notes = %s, resolved_by = %s, "
+            "resolved_at = %s WHERE id = %s AND status = 'Open'",
+            (notes_clean, str(u["username"])[:100], now_str(), inq_id),
+        )
+        if updated:
+            log_audit(u, "resolve_inquiry", "resident_inquiry", inq_id, "Resolved resident inquiry")
+            flash(request, "Inquiry marked as resolved.", "msg")
+        else:
+            flash(request, "This inquiry is already resolved; no changes were made.", "error")
+    return RedirectResponse(f"/inquiries?status={safe_next}", status_code=303)
 
 
 # ---------- Schedule Check-Up Queue & Completion Slip ----------

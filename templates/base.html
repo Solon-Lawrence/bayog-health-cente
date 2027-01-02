@@ -39,6 +39,12 @@
       <a href="/households" class="{{ 'active' if active_page == 'households' }}">Households</a>
       <a href="/schedules" class="{{ 'active' if active_page == 'schedules' }}">Schedules &amp; Queue</a>
       <a href="/notices" class="{{ 'active' if active_page == 'notices' }}">Notices</a>
+      <a href="/inquiries" class="{{ 'active' if active_page == 'inquiries' }}">
+        <span>Inquiries</span>
+        {% if open_inquiry_count > 0 %}
+          <span class="nav-pill" title="{{ open_inquiry_count }} open inquiries">{{ open_inquiry_count }}</span>
+        {% endif %}
+      </a>
       {% if is_admin_user %}
         <a href="/import" class="{{ 'active' if active_page == 'import' }}">Import / Export</a>
         <a href="/admin/staff" class="{{ 'active' if active_page == 'manage_staff' }}">Manage Staff</a>

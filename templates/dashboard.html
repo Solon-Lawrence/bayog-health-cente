@@ -26,6 +26,9 @@
   <a href="/patients/pending" class="stat {{ 'stat-warn' if s.pending_verifications > 0 else '' }}">
     <div class="num">{{ s.pending_verifications }}</div>Pending Verifications
   </a>
+  <a href="/inquiries" class="stat {{ 'stat-warn' if s.open_inquiries > 0 else '' }}">
+    <div class="num">{{ s.open_inquiries }}</div>Open Inquiries
+  </a>
   <a href="/schedules" class="stat stat-done">
     <div class="num">{{ s.completed_checkups }}</div>Completed Check-Ups (Done)
   </a>

@@ -250,6 +250,27 @@ CREATE TABLE `password_reset_otps` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
+-- Table structure for table `resident_inquiries`
+--
+
+CREATE TABLE IF NOT EXISTS `resident_inquiries` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `full_name` varchar(100) NOT NULL,
+  `purok` varchar(50) NOT NULL,
+  `contact` varchar(100) NOT NULL,
+  `category` varchar(60) NOT NULL,
+  `message` text NOT NULL,
+  `status` varchar(20) NOT NULL DEFAULT 'Open',
+  `staff_notes` text DEFAULT NULL,
+  `resolved_by` varchar(100) DEFAULT NULL,
+  `resolved_at` datetime DEFAULT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_inquiry_status` (`status`),
+  KEY `idx_inquiry_created` (`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+--
 -- Indexes for dumped tables
 --
 

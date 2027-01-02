@@ -784,6 +784,108 @@ class BayogHealthCenterTests(unittest.TestCase):
             with self.assertRaises(sqlite3.OperationalError):
                 database._add_column_if_missing(conn, "patients", "bad_col", "INT", "INVALID SYNTAX !!!")
 
+    # 10. Resident Help & Inquiry Desk
+    def test_10_resident_inquiry_submission_rate_limit_and_staff_resolution(self):
+        pub = make_client(client_ip="10.0.2.1")
+        r_get = pub.get("/contact")
+        self.assertEqual(r_get.status_code, 200)
+        self.assertIn("MEDICAL EMERGENCY NOTICE", r_get.text)
+        csrf = extract_csrf(r_get.text)
+
+        good = {
+            "csrf_token": csrf,
+            "full_name": "Inquiry Tester",
+            "purok": "Purok 3, Brgy. Bayog",
+            "contact": "09175550101",
+            "category": "Registration Correction",
+            "message": "My birthdate was typed incorrectly in my registration.",
+        }
+
+        # Missing / invalid CSRF -> 403
+        no_csrf = {k: v for k, v in good.items() if k != "csrf_token"}
+        self.assertEqual(pub.post("/contact", data=no_csrf).status_code, 403)
+        self.assertEqual(pub.post("/contact", data=dict(good, csrf_token="bogus")).status_code, 403)
+
+        # Invalid inputs -> 400 and nothing saved
+        before = database.query("SELECT COUNT(*) AS n FROM resident_inquiries", one=True)["n"]
+        r_bad_contact = pub.post("/contact", data=dict(good, contact="not-a-contact"))
+        self.assertEqual(r_bad_contact.status_code, 400)
+        r_short = pub.post("/contact", data=dict(good, message="too short"))
+        self.assertEqual(r_short.status_code, 400)
+        self.assertEqual(
+            database.query("SELECT COUNT(*) AS n FROM resident_inquiries", one=True)["n"], before
+        )
+
+        # Valid submission is saved as Open (2 invalid + 3 valid = 5 allowed)
+        r_ok = pub.post("/contact", data=good)
+        self.assertEqual(r_ok.status_code, 200)
+        self.assertIn("Inquiry received", r_ok.text)
+        row = database.query(
+            "SELECT id, status FROM resident_inquiries WHERE full_name = %s ORDER BY id DESC LIMIT 1",
+            ("Inquiry Tester",),
+            one=True,
+        )
+        self.assertIsNotNone(row)
+        self.assertEqual(row["status"], "Open")
+        inq_id = row["id"]
+        self.assertEqual(pub.post("/contact", data=dict(good, contact="tester@example.com")).status_code, 200)
+        self.assertEqual(pub.post("/contact", data=good).status_code, 200)
+        # 6th rapid submission is rate limited
+        self.assertEqual(pub.post("/contact", data=good).status_code, 429)
+
+        # Unauthenticated staff inbox redirects to login
+        anon = make_client(client_ip="10.0.2.2")
+        r_anon = anon.get("/inquiries", follow_redirects=False)
+        self.assertEqual(r_anon.status_code, 303)
+        self.assertTrue(r_anon.headers.get("location", "").endswith("/login"))
+        self.assertEqual(
+            anon.post("/inquiries/%d/resolve" % inq_id, data={"csrf_token": "x"}, follow_redirects=False).status_code,
+            403,
+        )
+
+        # Staff view and resolve
+        adm_cli, adm_csrf = login_html_client("admin", "admin1234", ip="10.0.2.3")
+        r_list = adm_cli.get("/inquiries")
+        self.assertEqual(r_list.status_code, 200)
+        self.assertIn("Inquiry Tester", r_list.text)
+
+        r_res = adm_cli.post(
+            f"/inquiries/{inq_id}/resolve",
+            data={"csrf_token": adm_csrf, "staff_notes": "Corrected after verification."},
+            follow_redirects=False,
+        )
+        self.assertEqual(r_res.status_code, 303)
+        done = database.query(
+            "SELECT status, staff_notes, resolved_by, resolved_at FROM resident_inquiries WHERE id = %s",
+            (inq_id,),
+            one=True,
+        )
+        self.assertEqual(done["status"], "Resolved")
+        self.assertEqual(done["staff_notes"], "Corrected after verification.")
+        self.assertEqual(done["resolved_by"], "admin")
+        self.assertIsNotNone(done["resolved_at"])
+        audit = database.query(
+            "SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'resolve_inquiry' "
+            "AND target_type = 'resident_inquiry' AND target_id = %s",
+            (inq_id,),
+            one=True,
+        )["n"]
+        self.assertEqual(audit, 1)
+
+        # Resolving again is ignored cleanly (no second audit entry)
+        r_again = adm_cli.post(
+            f"/inquiries/{inq_id}/resolve", data={"csrf_token": adm_csrf}, follow_redirects=False
+        )
+        self.assertEqual(r_again.status_code, 303)
+        self.assertEqual(
+            database.query(
+                "SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'resolve_inquiry' AND target_id = %s",
+                (inq_id,),
+                one=True,
+            )["n"],
+            1,
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -161,7 +161,21 @@
       border-radius: 10px; font-size: 13px; color: #2d4941; margin-top: 14px; line-height: 1.55;
     }
 
+    .help-card { grid-column: 1 / -1; }
+    .help-card h2 { font-size: 19px; }
+    .help-list { list-style: none; margin: 0 0 14px; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; }
+    .help-list li { font-size: 14px; color: #2d4941; line-height: 1.5; overflow-wrap: anywhere; }
+    .help-list .lbl { display: block; font-size: 12px; font-weight: 700; color: #1b7a65; text-transform: uppercase; letter-spacing: 0.03em; }
+    .help-list a { color: #123d32; font-weight: 600; }
+    .help-fix { font-size: 14px; color: #2d4941; margin: 0 0 16px; }
+    .emergency-box {
+      background: #fff5f5; border: 2px solid #b42318; border-left-width: 8px; border-radius: 10px;
+      padding: 14px 16px; color: #5a0f0a; font-size: 14.5px; line-height: 1.55; overflow-wrap: anywhere;
+    }
+    .emergency-box strong { display: block; color: #8a1a10; font-size: 15px; letter-spacing: 0.02em; margin-bottom: 4px; }
+
     @media (max-width: 860px) {
+      .help-list { grid-template-columns: 1fr; }
       .container { grid-template-columns: 1fr; margin: 14px auto; padding: 0 12px 32px; gap: 16px; }
       .card { padding: 18px 15px; }
       .grid-2 { grid-template-columns: 1fr; gap: 0; }
@@ -330,6 +344,7 @@
 
       <p style="margin:16px 0 0; text-align:center; font-size:13.5px; color:#52615d;">
         Already registered? <a href="/resident-status" style="color:#1b7a65; font-weight:700; text-decoration:none;">Check your verification status →</a>
+        <br>Made a mistake or have a question? <a href="/contact" style="color:#1b7a65; font-weight:700; text-decoration:none;">Contact the Health Center →</a>
       </p>
     </section>
 
@@ -360,6 +375,24 @@
         3. Once <strong>Verified</strong>, you will receive notices and can attend scheduled check-ups without waiting to register again.
       </div>
     </aside>
+    <!-- Help & Emergency Notice (template-only; replace placeholder contact details below with real barangay details) -->
+    <section class="card help-card" aria-labelledby="helpTitle">
+      <h2 id="helpTitle">Need Help or Made a Mistake in Your Registration?</h2>
+      <p class="sub">Contact Barangay Bayog Health Center.</p>
+      <ul class="help-list">
+        <li><span class="lbl">Location</span>Barangay Bayog Health Center, Brgy. Bayog</li>
+        <li><span class="lbl">Clinic Hours</span>Monday – Friday, 8:00 AM – 5:00 PM</li>
+        <!-- TODO: replace the placeholder phone number and email with the real Barangay Bayog Health Center details -->
+        <li><span class="lbl">Contact Number / Email</span>
+          <a href="tel:0320000000">(032) 000-0000</a> /
+          <a href="mailto:bayog.healthcenter@example.com">bayog.healthcenter@example.com</a></li>
+      </ul>
+      <p class="help-fix"><strong>How to fix registration issues:</strong> If you entered a wrong birthdate or name, or you have not received a notice, email the health center or tell your Purok BHW in person so staff can correct your record.</p>
+      <div class="emergency-box" role="note">
+        <strong>MEDICAL EMERGENCY NOTICE:</strong>
+        This portal is for health service scheduling and registration only. For urgent or life-threatening medical emergencies, do NOT wait online—go immediately to Barangay Bayog Health Center, the nearest hospital, or call 911.
+      </div>
+    </section>
   </main>
 
   <script>
