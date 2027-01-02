@@ -4,101 +4,183 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Resident Online Registration - Barangay Bayog Health Center</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
     * { box-sizing: border-box; }
+    html { font-size: 16px; -webkit-text-size-adjust: 100%; overflow-x: hidden; }
     body {
       margin: 0; font-family: 'Poppins', 'Segoe UI', Arial, sans-serif;
-      background: #f4f7f6; color: #222; min-height: 100vh;
+      background: #f4f7f6; color: #1d2926; min-height: 100vh;
+      font-size: 15px; line-height: 1.5; overflow-x: hidden;
     }
+
+    a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 3px solid #1b7a65; outline-offset: 2px;
+    }
+
     .hero {
       background: linear-gradient(135deg, #123d32 0%, #1b7a65 100%);
-      color: #fff; padding: 20px 28px;
-      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px;
+      color: #fff; padding: 18px 22px;
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
     }
-    .hero-brand { display: flex; align-items: center; gap: 12px; }
+    .hero-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
     .hero-brand img {
-      width: 48px; height: 48px; object-fit: contain; background: #fff; border-radius: 50%; padding: 3px;
+      width: 46px; height: 46px; object-fit: contain; background: #fff;
+      border-radius: 50%; padding: 3px; flex-shrink: 0;
     }
-    .hero-brand h1 { margin: 0; font-size: 20px; font-weight: 600; }
+    .hero-brand h1 { margin: 0; font-size: 19px; font-weight: 700; line-height: 1.25; }
     .hero-brand p { margin: 2px 0 0; font-size: 12.5px; color: #d4efe7; }
+    .hero-actions { display: flex; gap: 8px; flex-wrap: wrap; }
     .staff-link {
       background: rgba(255,255,255,0.16); color: #fff; text-decoration: none;
-      padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 500;
-      border: 1px solid rgba(255,255,255,0.35);
+      padding: 9px 14px; border-radius: 999px; font-size: 13px; font-weight: 600;
+      border: 1px solid rgba(255,255,255,0.38); min-height: 40px;
+      display: inline-flex; align-items: center;
     }
     .staff-link:hover { background: rgba(255,255,255,0.28); }
 
     .container {
-      max-width: 1180px; margin: 26px auto; padding: 0 20px 40px;
-      display: grid; grid-template-columns: 1.05fr 1fr; gap: 24px; align-items: start;
+      max-width: 1160px; margin: 22px auto; padding: 0 16px 40px;
+      display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 22px; align-items: start;
     }
     .card {
       background: #fff; padding: 24px; border-radius: 14px;
-      box-shadow: 0 3px 12px rgba(0,0,0,0.07);
+      border: 1px solid #dce5e2; box-shadow: 0 3px 12px rgba(18,61,50,0.06);
+      min-width: 0;
     }
-    .card h2 { margin: 0 0 4px; color: #123d32; font-size: 20px; }
-    .card .sub { margin: 0 0 18px; font-size: 13px; color: #666; }
+    .card h2 { margin: 0 0 4px; color: #123d32; font-size: 21px; font-weight: 700; }
+    .card .sub { margin: 0 0 16px; font-size: 13.5px; color: #52615d; }
 
-    label { display: block; font-size: 13px; font-weight: 500; color: #2b3a36; margin-bottom: 4px; }
-    .req { color: #d9534f; }
-    input, select, textarea {
-      width: 100%; padding: 10px 12px; border: 1px solid #cfd8d5; border-radius: 8px;
-      font-family: inherit; font-size: 14px; margin-bottom: 13px; background: #fff;
+    .legend-bar {
+      font-size: 12.5px; color: #465853; background: #eef6f4;
+      border: 1px solid #cfe3dd; border-radius: 8px;
+      padding: 8px 12px; margin-bottom: 18px;
     }
-    input:focus, select:focus { outline: none; border-color: #1b7a65; box-shadow: 0 0 0 2px rgba(27,122,101,0.18); }
+
+    .form-section {
+      border: 1px solid #e1ebe8; border-radius: 12px;
+      padding: 16px 16px 6px; margin-bottom: 16px; background: #fcfefd;
+    }
+    .section-heading {
+      display: flex; align-items: center; gap: 8px;
+      margin: 0 0 14px; padding-bottom: 8px;
+      border-bottom: 1px solid #e2ece9;
+      font-size: 15px; font-weight: 700; color: #123d32;
+    }
+    .step-num {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 24px; height: 24px; border-radius: 50%;
+      background: #1b7a65; color: #fff; font-size: 12.5px; font-weight: 700; flex-shrink: 0;
+    }
+
+    .field-group { margin-bottom: 14px; }
+    label {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+      font-size: 14px; font-weight: 600; color: #1f302c; margin-bottom: 5px;
+    }
+    .req-tag {
+      font-size: 11px; font-weight: 700; color: #a11d24;
+      background: #fde8e8; padding: 1px 7px; border-radius: 999px;
+    }
+    .opt-tag {
+      font-size: 11px; font-weight: 600; color: #475c56;
+      background: #e9f0ee; padding: 1px 7px; border-radius: 999px;
+    }
+
+    /* >= 16px inputs prevent iOS/Android auto-zoom and maximize tap readability */
+    input[type="text"], input[type="date"], input[type="tel"], input[type="email"], select, textarea {
+      width: 100%; min-height: 46px; padding: 10px 13px;
+      border: 1.5px solid #bfccc8; border-radius: 9px;
+      font-family: inherit; font-size: 16px; line-height: 1.35;
+      background: #fff; color: #1d2926;
+    }
+    input:focus, select:focus, textarea:focus {
+      outline: none; border-color: #1b7a65;
+      box-shadow: 0 0 0 3px rgba(27,122,101,0.18);
+    }
+    input.is-invalid, select.is-invalid {
+      border-color: #c92a2a; background: #fff9f9;
+    }
+
     .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .field-hint { display: block; font-size: 12.5px; color: #52615d; margin-top: 4px; }
+    .field-error {
+      display: none; font-size: 12.5px; font-weight: 600; color: #9b1c1c;
+      margin-top: 4px;
+    }
+    .field-error.visible { display: block; }
 
     .consent-box {
-      display: flex; align-items: flex-start; gap: 10px;
-      background: #f0f7f5; border: 1px solid #cde4dd; border-radius: 10px;
-      padding: 12px; margin: 6px 0 16px; font-size: 12.5px; color: #22443b; line-height: 1.45;
+      display: flex; align-items: flex-start; gap: 12px; cursor: pointer;
+      background: #eef7f5; border: 1.5px solid #b8dcd2; border-radius: 10px;
+      padding: 13px 14px; margin: 4px 0 12px; font-size: 13.5px; color: #1b3b32; line-height: 1.48;
+      font-weight: 400;
     }
-    .consent-box input[type="checkbox"] { width: 18px; height: 18px; margin: 2px 0 0; flex-shrink: 0; }
+    .consent-box input[type="checkbox"] {
+      width: 22px; height: 22px; min-height: 22px; margin: 2px 0 0;
+      flex-shrink: 0; accent-color: #1b7a65;
+    }
 
     .btn-submit {
-      width: 100%; background: #1b7a65; color: #fff; border: 0; padding: 12px 18px;
-      border-radius: 10px; font-family: inherit; font-size: 15px; font-weight: 600; cursor: pointer;
+      width: 100%; min-height: 50px; background: #1b7a65; color: #fff; border: 0;
+      padding: 13px 18px; border-radius: 10px; font-family: inherit;
+      font-size: 16px; font-weight: 700; cursor: pointer;
+      transition: background 0.15s ease, opacity 0.15s ease;
     }
     .btn-submit:hover { background: #145e4e; }
+    .btn-submit:disabled { opacity: 0.7; cursor: wait; }
 
     .error {
-      background: #f8d7da; color: #721c24; border-left: 4px solid #dc3545;
-      padding: 11px 14px; border-radius: 8px; margin-bottom: 16px; font-size: 13.5px;
+      background: #fde2e2; color: #7c1922; border-left: 5px solid #c92a2a;
+      padding: 12px 15px; border-radius: 9px; margin-bottom: 16px;
+      font-size: 14px; font-weight: 500;
     }
     .success {
-      background: #d4edda; color: #155724; border-left: 4px solid #1b7a65;
-      padding: 14px 16px; border-radius: 8px; margin-bottom: 16px; font-size: 13.5px; line-height: 1.5;
+      background: #e3f6eb; color: #114d2c; border: 1px solid #9fd7b8; border-left: 5px solid #1b7a65;
+      padding: 15px 16px; border-radius: 10px; margin-bottom: 18px;
+      font-size: 14px; line-height: 1.55;
     }
+    .success-badge {
+      display: inline-block; background: #fff3cd; color: #7a5600;
+      border: 1px solid #e6c15a; border-radius: 999px;
+      padding: 2px 10px; font-size: 12px; font-weight: 700; margin-bottom: 6px;
+    }
+    .success ol { margin: 8px 0 0; padding-left: 20px; font-size: 13.5px; }
 
     .sched-item {
-      border: 1px solid #e0ece8; border-left: 4px solid #1b7a65;
+      border: 1px solid #dce9e5; border-left: 4px solid #1b7a65;
       border-radius: 10px; padding: 13px 15px; margin-bottom: 12px; background: #fbfdfc;
     }
     .sched-item h3 { margin: 0 0 6px; font-size: 15.5px; color: #123d32; }
-    .sched-meta { font-size: 13px; color: #4a5a55; line-height: 1.55; }
+    .sched-meta { font-size: 13.5px; color: #43544f; line-height: 1.55; }
     .sched-meta strong { color: #1b7a65; }
     .note-box {
-      background: #eef6f4; padding: 12px 14px; border-radius: 8px;
-      font-size: 12.5px; color: #36524a; margin-top: 14px;
+      background: #eef6f4; border: 1px solid #d1e5df; padding: 13px 15px;
+      border-radius: 10px; font-size: 13px; color: #2d4941; margin-top: 14px; line-height: 1.55;
     }
 
-    @media (max-width: 880px) {
-      .container { grid-template-columns: 1fr; }
-      .grid-2 { grid-template-columns: 1fr; }
+    @media (max-width: 860px) {
+      .container { grid-template-columns: 1fr; margin: 14px auto; padding: 0 12px 32px; gap: 16px; }
+      .card { padding: 18px 15px; }
+      .grid-2 { grid-template-columns: 1fr; gap: 0; }
+      .hero { padding: 14px 16px; }
+      .hero-actions { width: 100%; }
+      .staff-link { flex: 1; justify-content: center; font-size: 12.5px; padding: 8px 10px; }
     }
   </style>
 </head>
 <body>
   <header class="hero">
     <div class="hero-brand">
-      <img src="/static/images/logo.png" alt="Logo">
+      <img src="/static/images/logo.png" alt="Barangay Bayog Health Center logo">
       <div>
         <h1>Barangay Bayog Health Center</h1>
         <p>Public Resident Registration &amp; Upcoming Community Health Services</p>
       </div>
     </div>
-    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+    <div class="hero-actions">
       <a href="/resident-status" class="staff-link">Check Registration Status →</a>
       <a href="/login" class="staff-link">Staff / Admin Login →</a>
     </div>
@@ -108,97 +190,145 @@
     <!-- Resident Registration Form -->
     <section class="card">
       <h2>Resident Self-Registration</h2>
-      <p class="sub">Register online to be included in Barangay Bayog Health Center queues and official health service notices.</p>
+      <p class="sub">Register online from your phone or computer to join Barangay Bayog Health Center queues and official health notices.</p>
 
-      {% if error %}<div class="error">{{ error }}</div>{% endif %}
+      {% if error %}<div class="error" role="alert"><strong>Please check your entry:</strong> {{ error }}</div>{% endif %}
       {% if success %}
-        <div class="success">
-          <strong>Registration Received (Pending Verification)</strong><br>
+        <div class="success" role="status">
+          <div class="success-badge">⏳ Status: Pending Verification</div><br>
+          <strong>Registration Submitted!</strong><br>
           {{ success }}
+          <ol>
+            <li><strong>Wait for Staff Review:</strong> Health Center / BHW staff will verify your Barangay Bayog residency.</li>
+            <li><strong>Watch for Confirmation:</strong> If you entered an email, you will be emailed once Approved (or if details need updating). You can also check anytime on <a href="/resident-status" style="color:#123d32; font-weight:700;">Check Registration Status</a>.</li>
+            <li><strong>Visit on Check-Up Day:</strong> Once verified, come in on your scheduled service date with any previous health or vaccination cards.</li>
+          </ol>
         </div>
       {% endif %}
 
-      {% set fd = form_data or {} %}
-      <form method="POST" action="/resident-register">
-        <label for="full_name">Full Name (Last Name, First Name M.I.) <span class="req">*</span></label>
-        <input type="text" id="full_name" name="full_name" value="{{ fd.get('full_name', '') }}" placeholder="e.g. Dela Cruz, Juan P." minlength="2" maxlength="100" required>
+      <div class="legend-bar">
+        Fields marked <span class="req-tag">Required</span> must be filled out. Fields marked <span class="opt-tag">Optional</span> can be left blank.
+      </div>
 
-        <div class="grid-2">
-          <div>
-            <label for="birthdate">Birthdate <span class="req">*</span></label>
-            <input type="date" id="birthdate" name="birthdate" value="{{ fd.get('birthdate', '') }}" min="1900-01-01" max="{{ today_iso }}" required>
+      {% set fd = form_data or {} %}
+      <form id="residentRegForm" method="POST" action="/resident-register" novalidate>
+        <!-- Section 1: Personal Info -->
+        <div class="form-section">
+          <div class="section-heading">
+            <span class="step-num">1</span>
+            <span>Personal Information</span>
           </div>
-          <div>
-            <label for="sex">Sex <span class="req">*</span></label>
-            <select id="sex" name="sex" required>
-              <option value="">-- Select Sex --</option>
-              <option value="Male" {{ 'selected' if fd.get('sex') == 'Male' }}>Male</option>
-              <option value="Female" {{ 'selected' if fd.get('sex') == 'Female' }}>Female</option>
-            </select>
+
+          <div class="field-group">
+            <label for="full_name">Full Name (Last Name, First Name M.I.) <span class="req-tag">Required</span></label>
+            <input type="text" id="full_name" name="full_name" value="{{ fd.get('full_name', '') }}" placeholder="e.g. Dela Cruz, Juan P." autocomplete="name" minlength="2" maxlength="100" required>
+            <span class="field-error" id="err_full_name"></span>
+          </div>
+
+          <div class="grid-2">
+            <div class="field-group">
+              <label for="birthdate">Birthdate <span class="req-tag">Required</span></label>
+              <input type="date" id="birthdate" name="birthdate" value="{{ fd.get('birthdate', '') }}" min="1900-01-01" max="{{ today_iso }}" autocomplete="bday" required>
+              <span class="field-error" id="err_birthdate"></span>
+            </div>
+            <div class="field-group">
+              <label for="sex">Sex <span class="req-tag">Required</span></label>
+              <select id="sex" name="sex" required>
+                <option value="">-- Select Sex --</option>
+                <option value="Male" {{ 'selected' if fd.get('sex') == 'Male' }}>Male</option>
+                <option value="Female" {{ 'selected' if fd.get('sex') == 'Female' }}>Female</option>
+              </select>
+              <span class="field-error" id="err_sex"></span>
+            </div>
           </div>
         </div>
 
-        <div class="grid-2">
-          <div>
-            <label for="purok">Address / Purok (Brgy. Bayog) <span class="req">*</span></label>
+        <!-- Section 2: Contact & Purok -->
+        <div class="form-section">
+          <div class="section-heading">
+            <span class="step-num">2</span>
+            <span>Contact &amp; Purok Address</span>
+          </div>
+
+          <div class="field-group">
+            <label for="purok">Address / Purok (Brgy. Bayog) <span class="req-tag">Required</span></label>
             <select id="purok" name="purok" required>
-              <option value="">-- Select Purok --</option>
+              <option value="">-- Select Your Purok --</option>
               {% for p in purok_options %}
                 <option value="{{ p }}" {{ 'selected' if fd.get('purok') == p }}>{{ p }}</option>
               {% endfor %}
             </select>
+            <span class="field-error" id="err_purok"></span>
           </div>
-          <div>
-            <label for="priority_group">Priority Group <span class="req">*</span></label>
+
+          <div class="grid-2">
+            <div class="field-group">
+              <label for="contact">Mobile Number <span class="opt-tag">1 Contact Required</span></label>
+              <input type="tel" id="contact" name="contact" value="{{ fd.get('contact', '') }}" inputmode="numeric" maxlength="11" pattern="09[0-9]{9}" placeholder="09123456789" autocomplete="tel" title="Enter an exact 11-digit Philippine mobile number starting with 09 (e.g. 09123456789)" oninput="this.value=this.value.replace(/\D/g,'').slice(0,11)">
+              <span class="field-hint">11-digit PH mobile starting with 09.</span>
+              <span class="field-error" id="err_contact"></span>
+            </div>
+            <div class="field-group">
+              <label for="email">Email Address <span class="opt-tag">1 Contact Required</span></label>
+              <input type="email" id="email" name="email" value="{{ fd.get('email', '') }}" placeholder="resident@gmail.com" autocomplete="email" maxlength="100">
+              <span class="field-hint">Used for approval &amp; schedule notices.</span>
+              <span class="field-error" id="err_email"></span>
+            </div>
+          </div>
+          <span class="field-error" id="err_contact_pair" style="margin:-6px 0 10px;"></span>
+
+          {% if upcoming_schedules %}
+            <div class="field-group">
+              <label for="preferred_schedule_id">Interested Upcoming Health Service <span class="opt-tag">Optional</span></label>
+              <select id="preferred_schedule_id" name="preferred_schedule_id">
+                <option value="">-- General Registration (No specific service yet) --</option>
+                {% for s in upcoming_schedules %}
+                  <option value="{{ s.id }}" {{ 'selected' if fd.get('preferred_schedule_id')|string == s.id|string }}>
+                    {{ s.service }} — {{ s.sched_date|longdate }} ({{ s.sched_time|t12 }})
+                  </option>
+                {% endfor %}
+              </select>
+              <span class="field-hint">If chosen, staff will automatically place you in that service's queue once approved.</span>
+            </div>
+          {% endif %}
+        </div>
+
+        <!-- Section 3: Health Profile & Privacy Notice -->
+        <div class="form-section">
+          <div class="section-heading">
+            <span class="step-num">3</span>
+            <span>Health Profile &amp; Privacy Notice</span>
+          </div>
+
+          <div class="field-group">
+            <label for="priority_group">Priority Group <span class="req-tag">Required</span></label>
             <select id="priority_group" name="priority_group" required>
               {% for pg in priority_groups %}
                 <option value="{{ pg }}" {{ 'selected' if (fd.get('priority_group', 'General') == pg) }}>{{ pg }}</option>
               {% endfor %}
             </select>
+            <span class="field-hint">Senior Citizen (60+ yrs), Infant/Pediatric (0–17 yrs), Pregnant (Female, 12–55 yrs).</span>
+            <span class="field-error" id="err_priority"></span>
           </div>
+
+          <div class="field-group">
+            <label for="allergies">Known Allergies <span class="opt-tag">Optional</span></label>
+            <input type="text" id="allergies" name="allergies" value="{{ fd.get('allergies', '') }}" placeholder="e.g. Penicillin, Seafood, Pollen — or type 'None' if no known allergies" maxlength="255">
+            <span class="field-hint">Helps doctors and nurses keep you safe during check-ups and vaccinations.</span>
+          </div>
+
+          <label class="consent-box" for="consent">
+            <input type="checkbox" id="consent" name="consent" value="1" {{ 'checked' if fd.get('consent') }} required>
+            <span>I consent to Barangay Bayog Health Center storing and verifying my registration details under <strong>RA 10173 (Data Privacy Act of 2012)</strong> for community health care services. <span class="req-tag">Required</span></span>
+          </label>
+          <span class="field-error" id="err_consent" style="margin-bottom:10px;"></span>
         </div>
 
-        <label for="allergies">Known Allergies (Optional)</label>
-        <input type="text" id="allergies" name="allergies" value="{{ fd.get('allergies', '') }}" placeholder="e.g. Penicillin, Seafood, Pollen (leave blank if none)" maxlength="255">
-
-        <div class="grid-2">
-          <div>
-            <label for="contact">Contact Number</label>
-            <input type="tel" id="contact" name="contact" value="{{ fd.get('contact', '') }}" inputmode="numeric" maxlength="11" pattern="09[0-9]{9}" placeholder="09123456789" title="Enter an exact 11-digit Philippine mobile number starting with 09 (e.g. 09123456789)" oninput="this.value=this.value.replace(/\D/g,'').slice(0,11)">
-          </div>
-          <div>
-            <label for="email">Email Address</label>
-            <input type="email" id="email" name="email" value="{{ fd.get('email', '') }}" placeholder="e.g. resident@gmail.com" maxlength="100">
-          </div>
-        </div>
-        <p style="margin:-8px 0 12px; font-size:11.5px; color:#556b65;">
-          * Please provide at least a <strong>Contact Number</strong> or an <strong>Email Address</strong> so we can reach you for health notices.
-        </p>
-
-        {% if upcoming_schedules %}
-          <label for="preferred_schedule_id">Interested Upcoming Health Service (Optional)</label>
-          <select id="preferred_schedule_id" name="preferred_schedule_id">
-            <option value="">-- General Registration (No specific service yet) --</option>
-            {% for s in upcoming_schedules %}
-              <option value="{{ s.id }}" {{ 'selected' if fd.get('preferred_schedule_id')|string == s.id|string }}>
-                {{ s.service }} — {{ s.sched_date|longdate }} ({{ s.sched_time|t12 }})
-              </option>
-            {% endfor %}
-          </select>
-          <p style="margin:-8px 0 12px; font-size:11.5px; color:#556b65;">
-            If you choose a service, staff will automatically place you in its check-up queue once your registration is approved.
-          </p>
-        {% endif %}
-
-        <label class="consent-box">
-          <input type="checkbox" name="consent" value="1" {{ 'checked' if fd.get('consent') }} required>
-          <span>I consent to Barangay Bayog Health Center storing my health registration details under <strong>RA 10173 (Data Privacy Act)</strong>.</span>
-        </label>
-
-        <button type="submit" class="btn-submit">Submit Resident Registration</button>
+        <button type="submit" id="regSubmitBtn" class="btn-submit">Submit Resident Registration</button>
       </form>
-      <p style="margin:14px 0 0; text-align:center; font-size:13px; color:#555;">
-        Already registered? <a href="/resident-status" style="color:#1b7a65; font-weight:600; text-decoration:none;">Check your verification status →</a>
+
+      <p style="margin:16px 0 0; text-align:center; font-size:13.5px; color:#52615d;">
+        Already registered? <a href="/resident-status" style="color:#1b7a65; font-weight:700; text-decoration:none;">Check your verification status →</a>
       </p>
     </section>
 
@@ -219,25 +349,163 @@
           </div>
         {% endfor %}
       {% else %}
-        <p style="color:#666; font-size:14px;">No upcoming active health services are posted at this time. Please check back soon.</p>
+        <p style="color:#52615d; font-size:14px;">No upcoming active health services are posted at this time. Please check back soon.</p>
       {% endif %}
 
       <div class="note-box">
         <strong>How Online Registration Works:</strong><br>
-        1. Submit your resident details using the form.<br>
-        2. Health Center staff will review and verify your record.<br>
-        3. Once verified, you can be added to check-up queues and receive official email or printed health notices.
+        1. Fill out your details once on your phone or computer.<br>
+        2. Your status starts as <strong>Pending Verification</strong> while Health Center staff confirm your residency.<br>
+        3. Once <strong>Verified</strong>, you will receive notices and can attend scheduled check-ups without waiting to register again.
       </div>
     </aside>
   </main>
+
   <script>
-    document.addEventListener("submit", function (e) {
-      var form = e.target;
-      if (!form || (form.method || "").toUpperCase() !== "POST" || e.defaultPrevented) return;
-      if (form.dataset.submitting === "1") { e.preventDefault(); return; }
-      form.dataset.submitting = "1";
-      form.querySelectorAll('button[type="submit"]').forEach(function (b) { b.disabled = true; });
-    });
+    (function () {
+      var form = document.getElementById("residentRegForm");
+      if (!form) return;
+
+      function setErr(fieldId, errId, msg) {
+        var el = document.getElementById(fieldId);
+        var err = document.getElementById(errId);
+        if (err) {
+          err.textContent = msg || "";
+          err.classList.toggle("visible", !!msg);
+        }
+        if (el) el.classList.toggle("is-invalid", !!msg);
+        return !msg;
+      }
+
+      function calcAge(bdStr) {
+        if (!bdStr) return null;
+        var parts = bdStr.split("-");
+        if (parts.length !== 3) return null;
+        var y = parseInt(parts[0], 10), m = parseInt(parts[1], 10) - 1, d = parseInt(parts[2], 10);
+        var bd = new Date(y, m, d);
+        if (isNaN(bd.getTime())) return null;
+        var today = new Date();
+        var age = today.getFullYear() - bd.getFullYear();
+        if (today.getMonth() < bd.getMonth() || (today.getMonth() === bd.getMonth() && today.getDate() < bd.getDate())) {
+          age--;
+        }
+        return age;
+      }
+
+      function validateForm() {
+        var ok = true;
+        var nameVal = (document.getElementById("full_name").value || "").trim();
+        var letters = (nameVal.match(/[A-Za-z\u00C0-\u024F]/g) || []).length;
+        if (nameVal.length < 2 || letters < 2) {
+          ok = setErr("full_name", "err_full_name", "Please enter your full name (at least 2 letters).") && ok;
+        } else {
+          setErr("full_name", "err_full_name", "");
+        }
+
+        var bdVal = document.getElementById("birthdate").value;
+        var age = calcAge(bdVal);
+        if (!bdVal || age === null || age < 0) {
+          ok = setErr("birthdate", "err_birthdate", "Please enter a valid birthdate (not in the future).") && ok;
+        } else {
+          setErr("birthdate", "err_birthdate", "");
+        }
+
+        var sexVal = document.getElementById("sex").value;
+        if (!sexVal) {
+          ok = setErr("sex", "err_sex", "Please select Sex.") && ok;
+        } else {
+          setErr("sex", "err_sex", "");
+        }
+
+        var purokVal = document.getElementById("purok").value;
+        if (!purokVal) {
+          ok = setErr("purok", "err_purok", "Please select your Purok in Brgy. Bayog.") && ok;
+        } else {
+          setErr("purok", "err_purok", "");
+        }
+
+        var contactVal = (document.getElementById("contact").value || "").trim();
+        var emailVal = (document.getElementById("email").value || "").trim();
+        if (contactVal) {
+          var tail = contactVal.slice(2);
+          var allSame = tail.length === 9 && /^(\d)\1{8}$/.test(tail);
+          if (!/^09\d{9}$/.test(contactVal) || allSame) {
+            ok = setErr("contact", "err_contact", "Enter a valid 11-digit PH mobile number (e.g. 09123456789).") && ok;
+          } else {
+            setErr("contact", "err_contact", "");
+          }
+        } else {
+          setErr("contact", "err_contact", "");
+        }
+
+        if (emailVal && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(emailVal)) {
+          ok = setErr("email", "err_email", "Please enter a valid email address (e.g. resident@gmail.com).") && ok;
+        } else {
+          setErr("email", "err_email", "");
+        }
+
+        var pairErr = document.getElementById("err_contact_pair");
+        if (!contactVal && !emailVal) {
+          pairErr.textContent = "Please provide at least a Mobile Number or an Email Address.";
+          pairErr.classList.add("visible");
+          ok = false;
+        } else {
+          pairErr.textContent = "";
+          pairErr.classList.remove("visible");
+        }
+
+        var pgVal = document.getElementById("priority_group").value;
+        var pgMsg = "";
+        if (pgVal === "Senior Citizen" && age !== null && age < 60) {
+          pgMsg = "Senior Citizen requires age 60 or older.";
+        } else if (pgVal === "Infant/Pediatric" && age !== null && age > 17) {
+          pgMsg = "Infant/Pediatric is only for patients aged 17 or younger.";
+        } else if (pgVal === "Pregnant") {
+          if (sexVal && sexVal !== "Female") {
+            pgMsg = "Pregnant priority group is only applicable to Female residents.";
+          } else if (age !== null && (age < 12 || age > 55)) {
+            pgMsg = "Pregnant priority group requires age between 12 and 55.";
+          }
+        }
+        ok = setErr("priority_group", "err_priority", pgMsg) && ok;
+
+        var consentEl = document.getElementById("consent");
+        var errConsent = document.getElementById("err_consent");
+        if (!consentEl.checked) {
+          errConsent.textContent = "You must check the RA 10173 Data Privacy consent box to register.";
+          errConsent.classList.add("visible");
+          ok = false;
+        } else {
+          errConsent.textContent = "";
+          errConsent.classList.remove("visible");
+        }
+        return ok;
+      }
+
+      ["birthdate", "sex", "priority_group"].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) el.addEventListener("change", function () { validateForm(); });
+      });
+
+      form.addEventListener("submit", function (e) {
+        if (form.dataset.submitting === "1") {
+          e.preventDefault();
+          return;
+        }
+        if (!validateForm()) {
+          e.preventDefault();
+          var firstInvalid = form.querySelector(".is-invalid, .field-error.visible");
+          if (firstInvalid) firstInvalid.scrollIntoView({ behavior: "smooth", block: "center" });
+          return;
+        }
+        form.dataset.submitting = "1";
+        var btn = document.getElementById("regSubmitBtn");
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = "Submitting Registration…";
+        }
+      });
+    })();
   </script>
 </body>
 </html>

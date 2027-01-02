@@ -97,19 +97,26 @@
             <span class="badge {{ 'badge-purple' if (r.priority_group or 'General') != 'General' else 'badge-gray' }}">
               {{ r.priority_group or 'General' }}
             </span>
-            {% if r.allergies %}
-              <div style="margin-top:4px;"><span class="allergy-tag">Allergy: {{ r.allergies }}</span></div>
-            {% endif %}
+            {% set ra_state = r.allergies|allergy_state %}
+            <div style="margin-top:5px;">
+              {% if ra_state == 'documented' %}
+                <span class="allergy-tag">⚠ Allergy Alert: {{ r.allergies }}</span>
+              {% elif ra_state == 'nka' %}
+                <span class="allergy-tag-nka">✓ No Known Allergies</span>
+              {% else %}
+                <span class="allergy-tag-unknown">⚠ Allergies: Unknown</span>
+              {% endif %}
+            </div>
           </td>
           <td>
             {% if r.status == 'Done' %}
-              <span class="badge badge-green">Done</span>
+              <span class="badge badge-green">✓ Done</span>
             {% elif r.status == 'Waiting' %}
-              <span class="badge badge-blue">Waiting</span>
+              <span class="badge badge-blue">● Waiting</span>
             {% elif r.status == 'No-Show' %}
-              <span class="badge badge-red">No-Show</span>
+              <span class="badge badge-red">✕ No-Show</span>
             {% else %}
-              <span class="badge badge-amber">Scheduled</span>
+              <span class="badge badge-amber">⏳ Scheduled</span>
             {% endif %}
           </td>
           <td style="white-space:nowrap;">
@@ -119,14 +126,16 @@
             {% elif schedule.status == 'Active' %}
               {% if r.status != 'Waiting' %}
                 <form method="POST" action="/schedules/{{ schedule.id }}/queue/{{ r.id }}/checkin" style="display:inline;">
-                  <button type="submit" class="btn-sm btn-blue">Check In</button>
+                  <button type="submit" class="btn-sm btn-blue" data-loading-text="Checking In…">Check In</button>
                 </form>
               {% endif %}
               {% if is_clinical_user %}
                 <button type="button" class="btn-sm"
                         data-att-id="{{ r.id }}"
                         data-name="{{ r.full_name }}"
+                        data-age-sex="{{ r.birthdate|age_label }} • {{ r.sex }}"
                         data-allergies="{{ r.allergies or '' }}"
+                        data-allergy-state="{{ r.allergies|allergy_state }}"
                         data-priority="{{ r.priority_group or 'General' }}"
                         onclick="openCompleteModal(this)">
                   Mark as Done
@@ -162,13 +171,22 @@
       <button type="button" class="modal-close" onclick="closeCompleteModal()">×</button>
     </div>
 
-    <div style="margin-bottom:12px; font-size:13.5px;">
-      Patient: <strong id="modalPatientName" style="color:#1b7a65;"></strong>
-      <span id="modalPriorityBadge" class="badge badge-purple" style="margin-left:6px;"></span>
+    <div style="margin-bottom:12px; font-size:14px; display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
+      <span>Patient: <strong id="modalPatientName" style="color:#123d32; font-size:15.5px;"></strong></span>
+      <span id="modalAgeSexBadge" class="badge badge-gray"></span>
+      <span id="modalPriorityBadge" class="badge badge-purple"></span>
     </div>
 
-    <div id="modalAllergyAlert" class="allergy-banner" style="display:none; padding:10px 14px; margin-bottom:14px;">
-      <strong>ALLERGY ALERT:</strong> <span id="modalAllergyText"></span>
+    <div id="modalAllergyAlert" class="allergy-banner" role="alert" style="display:none; padding:11px 14px; margin-bottom:14px;">
+      <strong>⚠ ALLERGY ALERT:</strong> <span id="modalAllergyText"></span>
+      <div style="font-size:12px; margin-top:3px;">Verify before prescribing medication, vaccines, or dental anesthesia.</div>
+    </div>
+    <div id="modalAllergyUnknown" class="allergy-banner-unknown" role="alert" style="display:none; padding:10px 14px; margin-bottom:14px;">
+      <strong>⚠ ALLERGIES: UNKNOWN (NOT YET DOCUMENTED)</strong>
+      <div style="font-size:12px; margin-top:2px;">Ask the patient about drug/food/vaccine allergies before administering treatment.</div>
+    </div>
+    <div id="modalAllergyNka" class="allergy-banner-nka" role="status" style="display:none; padding:9px 14px; margin-bottom:14px;">
+      <strong>✓ ALLERGIES: NO KNOWN ALLERGIES (NKA)</strong>
     </div>
 
     <form id="completeForm" method="POST" action="">
@@ -254,19 +272,35 @@
   function openCompleteModal(btn) {
     var attId = btn.getAttribute("data-att-id");
     var name = btn.getAttribute("data-name") || "";
+    var ageSex = btn.getAttribute("data-age-sex") || "";
     var allergies = btn.getAttribute("data-allergies") || "";
+    var allergyState = btn.getAttribute("data-allergy-state") || "unknown";
     var priorityGroup = btn.getAttribute("data-priority") || "General";
 
     document.getElementById("modalPatientName").textContent = name;
-    document.getElementById("modalPriorityBadge").textContent = priorityGroup;
+    document.getElementById("modalAgeSexBadge").textContent = ageSex;
+    document.getElementById("modalPriorityBadge").textContent = "Priority: " + priorityGroup;
+
     var alertBox = document.getElementById("modalAllergyAlert");
-    if (allergies && allergies.trim() !== "") {
+    var unknownBox = document.getElementById("modalAllergyUnknown");
+    var nkaBox = document.getElementById("modalAllergyNka");
+    alertBox.style.display = "none";
+    unknownBox.style.display = "none";
+    nkaBox.style.display = "none";
+
+    if (allergyState === "documented") {
       document.getElementById("modalAllergyText").textContent = allergies;
       alertBox.style.display = "block";
+    } else if (allergyState === "nka") {
+      nkaBox.style.display = "block";
     } else {
-      alertBox.style.display = "none";
+      unknownBox.style.display = "block";
     }
-    document.getElementById("completeForm").action = "/schedules/{{ schedule.id }}/queue/" + attId + "/complete";
+
+    var form = document.getElementById("completeForm");
+    form.dataset.submitting = "";
+    form.querySelectorAll('button[type="submit"]').forEach(function (b) { b.disabled = false; b.classList.remove("is-loading"); });
+    form.action = "/schedules/{{ schedule.id }}/queue/" + attId + "/complete";
     document.getElementById("m_provider").value = defaultDoctor;
     document.getElementById("m_bp").value = "";
     document.getElementById("m_temp").value = "";

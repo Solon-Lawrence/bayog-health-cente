@@ -107,9 +107,18 @@
       <div><strong>Attending Provider:</strong> {{ r.attending_provider or r.doctor }}</div>
     </div>
 
-    {% if r.allergies %}
+    {% set sa_state = r.allergies|allergy_state %}
+    {% if sa_state == 'documented' %}
       <div class="allergy-box">
-        <strong>Known Allergies:</strong> {{ r.allergies }}
+        <strong>⚠ ALLERGY ALERT — Known Allergies:</strong> {{ r.allergies }}
+      </div>
+    {% elif sa_state == 'nka' %}
+      <div style="background:#edf9f3; border:1.5px solid #2b8a5f; color:#0f5236; padding:7px 12px; border-radius:6px; font-size:12.5px; margin-bottom:16px;">
+        <strong>✓ Allergies:</strong> No Known Allergies (NKA)
+      </div>
+    {% else %}
+      <div style="background:#fff8e6; border:1.5px solid #d99b1e; color:#6b4b00; padding:7px 12px; border-radius:6px; font-size:12.5px; margin-bottom:16px;">
+        <strong>⚠ Allergies:</strong> Unknown (Not Yet Documented)
       </div>
     {% endif %}
 

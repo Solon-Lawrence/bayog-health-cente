@@ -1,86 +1,133 @@
 {% extends "base.html" %}
 {% block body %}
-<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:20px;">
+<div class="page-header">
   <div>
-    <h1 style="margin:0 0 5px 0; font-size:32px; font-weight:600; color:#1b7a65;">Patient Clinical Profile</h1>
-    <p style="margin:0; color:#777;">View demographics, allergies, priority group, and full clinical visit history.</p>
+    <h1>Patient Clinical Profile</h1>
+    <p class="page-subtitle">Review patient identity, allergy safety status, priority group, and full clinical visit history.</p>
   </div>
-  <a href="/patients" class="btn btn-gray">← Back to Patients</a>
+  <div class="no-print" style="display:flex; gap:8px; flex-wrap:wrap;">
+    <button type="button" class="btn btn-outline" onclick="window.print()">Print Profile</button>
+    <a href="/patients" class="btn btn-gray">← Back to Patients</a>
+  </div>
 </div>
 
 {% if error %}
-  <div class="error">{{ error }}</div>
+  <div class="error" role="alert">{{ error }}</div>
 {% endif %}
 
 {% if patient %}
-  {% if patient.allergies %}
-    <div class="allergy-banner">
-      <strong>ALLERGY ALERT:</strong> {{ patient.allergies }}
-      <span style="display:block; font-size:12px; margin-top:2px;">Verify before administering any medication, vaccine, or dental anesthesia.</span>
+  {% set a_state = patient.allergies|allergy_state %}
+
+  <!-- Impossible-to-Miss Clinical Identity Header -->
+  <div class="patient-hero">
+    <div>
+      <div style="display:flex; align-items:center; flex-wrap:wrap; gap:10px;">
+        <h2 style="margin:0; font-size:22px; color:#123d32;">{{ patient.full_name }}</h2>
+        {% if patient.verification_status == 'Verified' %}
+          <span class="badge badge-green">✓ Verified</span>
+        {% elif patient.verification_status == 'Pending' %}
+          <span class="badge badge-amber">⏳ Pending Verification</span>
+        {% else %}
+          <span class="badge badge-red">✕ Rejected</span>
+        {% endif %}
+      </div>
+
+      <div class="patient-hero-meta">
+        <span class="badge badge-gray">Age: {{ patient.birthdate|age_label }}</span>
+        <span class="badge badge-gray">{{ patient.sex }}</span>
+        <span class="badge {{ 'badge-purple' if (patient.priority_group or 'General') != 'General' else 'badge-blue' }}">
+          Priority Group: {{ patient.priority_group or 'General' }}
+        </span>
+        {% if patient.household_no %}
+          <a href="/households?search={{ patient.household_no|urlencode }}" class="badge badge-blue" style="text-decoration:none;" title="View household directory">
+            Household: {{ patient.household_no }} ({{ patient.household_head }}) ↗
+          </a>
+        {% else %}
+          <span class="badge badge-gray">Household: Not Linked</span>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if patient.verification_status == 'Pending' %}
+      <div class="no-print" style="display:flex; gap:8px; flex-wrap:wrap;">
+        <form method="POST" action="/patients/{{ patient.id }}/verify" style="margin:0;">
+          <input type="hidden" name="next_status" value="Pending">
+          <button type="submit" class="btn-sm" data-loading-text="Approving…">✓ Approve &amp; Verify</button>
+        </form>
+        <a href="/patients/pending" class="btn btn-sm btn-gray">Pending Queue</a>
+      </div>
+    {% endif %}
+  </div>
+
+  <!-- Dedicated 3-State Allergy Safety Banner (Never Blank) -->
+  {% if a_state == 'documented' %}
+    <div class="allergy-banner" role="alert">
+      <strong>⚠ ALLERGY ALERT — DOCUMENTED ALLERGIES:</strong> {{ patient.allergies }}
+      <span style="display:block; font-size:13px; margin-top:4px; font-weight:500;">
+        Verify before administering any medication, vaccine, or dental anesthesia.
+      </span>
+    </div>
+  {% elif a_state == 'nka' %}
+    <div class="allergy-banner-nka" role="status">
+      <strong>✓ ALLERGIES: NO KNOWN ALLERGIES (NKA)</strong>
+      <span style="display:block; font-size:12.5px; margin-top:2px;">
+        Documented as no known allergies ({{ patient.allergies }}). Re-confirm with patient if starting new medication.
+      </span>
+    </div>
+  {% else %}
+    <div class="allergy-banner-unknown" role="alert">
+      <strong>⚠ ALLERGIES: UNKNOWN (NOT YET DOCUMENTED)</strong>
+      <span style="display:block; font-size:13px; margin-top:3px;">
+        No allergy history has been recorded yet—this does <strong>not</strong> mean "No Known Allergies." Confirm with the patient and update their profile below (enter specific allergies or type <code>None</code> for NKA).
+      </span>
     </div>
   {% endif %}
 
   <div style="display:flex; gap:20px; flex-wrap:wrap; align-items:flex-start;">
-    <!-- Patient Info & Record Walk-In Visit -->
-    <div style="flex:1; min-width:300px; max-width:420px;">
+    <!-- Patient Demographics & Walk-In Clinical Visit -->
+    <div style="flex:1; min-width:310px; max-width:440px;">
       <div class="card">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:10px;">
-          <h3 style="margin:0; color:#1b7a65;">{{ patient.full_name }}</h3>
-          {% if patient.verification_status == 'Verified' %}
-            <span class="badge badge-green">Verified</span>
-          {% elif patient.verification_status == 'Pending' %}
-            <span class="badge badge-amber">Pending</span>
-          {% else %}
-            <span class="badge badge-red">Rejected</span>
-          {% endif %}
-        </div>
+        <h3>Patient Demographics &amp; Safety</h3>
 
-        <div style="margin-bottom:10px;">
-          <span class="badge {{ 'badge-purple' if (patient.priority_group or 'General') != 'General' else 'badge-blue' }}">
-            Priority Group: {{ patient.priority_group or 'General' }}
-          </span>
-        </div>
-
-        <p style="margin:6px 0; font-size:14px;">
+        <p style="margin:6px 0;">
           <strong>Birthdate:</strong> {{ patient.birthdate|longdate }}
           <span class="badge badge-gray" style="margin-left:6px;">{{ patient.birthdate|age_label }}</span>
         </p>
-        <p style="margin:6px 0; font-size:14px;"><strong>Sex:</strong> {{ patient.sex }}</p>
-        <p style="margin:6px 0; font-size:14px;"><strong>Address:</strong> {{ patient.address or 'N/A' }}</p>
-        <p style="margin:6px 0; font-size:14px;">
+        <p style="margin:6px 0;"><strong>Sex:</strong> {{ patient.sex }}</p>
+        <p style="margin:6px 0;"><strong>Address:</strong> {{ patient.address or 'Not recorded' }}</p>
+        <p style="margin:6px 0;">
           <strong>Household:</strong>
           {% if patient.household_no %}
-            {{ patient.household_no }} ({{ patient.household_head }})
+            <a href="/households?search={{ patient.household_no|urlencode }}" style="color:#1b7a65; font-weight:600; text-decoration:none;">
+              {{ patient.household_no }} — {{ patient.household_head }} ↗
+            </a>
           {% else %}
-            Not linked
+            <span style="color:#52615d;">Not linked</span>
           {% endif %}
         </p>
-        <p style="margin:6px 0; font-size:14px;"><strong>Contact:</strong> {{ patient.contact or 'N/A' }}</p>
-        <p style="margin:6px 0; font-size:14px;"><strong>Email:</strong> {{ patient.email or 'N/A' }}</p>
-        {% if patient.allergies %}
-          <p style="margin:6px 0; font-size:14px;"><strong>Allergies:</strong> <span class="allergy-tag">{{ patient.allergies }}</span></p>
-        {% else %}
-          <p style="margin:6px 0; font-size:14px;"><strong>Allergies:</strong> None reported</p>
-        {% endif %}
+        <p style="margin:6px 0;"><strong>Contact:</strong> {{ patient.contact or 'Not provided' }}</p>
+        <p style="margin:6px 0;"><strong>Email:</strong> {{ patient.email or 'Not provided' }}</p>
+        <p style="margin:8px 0;">
+          <strong>Allergy Status:</strong>
+          {% if a_state == 'documented' %}
+            <span class="allergy-tag">⚠ Allergy Alert: {{ patient.allergies }}</span>
+          {% elif a_state == 'nka' %}
+            <span class="allergy-tag-nka">✓ No Known Allergies (NKA)</span>
+          {% else %}
+            <span class="allergy-tag-unknown">⚠ Unknown (Not Yet Documented)</span>
+          {% endif %}
+        </p>
         {% if patient.rejection_reason %}
-          <p style="margin:8px 0 0; font-size:13px; color:#9b1c1c;"><strong>Rejection Reason:</strong> {{ patient.rejection_reason }}</p>
+          <p style="margin:8px 0 0; font-size:13.5px; color:#941919;">
+            <strong>Rejection Reason:</strong> {{ patient.rejection_reason }}
+          </p>
         {% endif %}
 
-        {% if patient.verification_status == 'Pending' %}
-          <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;">
-            <form method="POST" action="/patients/{{ patient.id }}/verify" style="margin:0;">
-              <input type="hidden" name="next_status" value="Pending">
-              <button type="submit" class="btn-sm">Approve &amp; Verify</button>
-            </form>
-            <a href="/patients/pending" class="btn btn-sm btn-gray">Back to Pending Queue</a>
-          </div>
-        {% endif %}
-
-        <details style="margin-top:14px; border-top:1px solid #e6ecea; padding-top:10px;">
-          <summary style="cursor:pointer; font-size:13px; font-weight:600; color:#1b7a65;">
-            Edit Clinical Profile (Allergies, Priority, Household, Contact)
+        <details class="no-print" style="margin-top:16px; border-top:1px solid #e3ece9; padding-top:12px;">
+          <summary style="cursor:pointer; font-size:13.5px; font-weight:700; color:#1b7a65;">
+            Edit {{ 'Clinical Profile (Allergies, Priority, Household, Contact)' if is_clinical_user else 'Contact & Household Info' }}
           </summary>
-          <form method="POST" action="/patients/{{ patient.id }}/update" style="margin-top:10px;">
+          <form method="POST" action="/patients/{{ patient.id }}/update" style="margin-top:12px;">
             <label for="u_purok">Purok (Brgy. Bayog)</label>
             <select id="u_purok" name="purok">
               {% if patient.address not in purok_options %}
@@ -90,6 +137,7 @@
                 <option value="{{ p }}" {{ 'selected' if patient.address == p }}>{{ p }}</option>
               {% endfor %}
             </select>
+
             {% if is_clinical_user %}
               <label for="u_pg">Priority Group</label>
               <select id="u_pg" name="priority_group">
@@ -98,6 +146,7 @@
                 {% endfor %}
               </select>
             {% endif %}
+
             <label for="u_household">Household (Optional)</label>
             <select id="u_household" name="household_id">
               <option value="">-- None / Not linked --</option>
@@ -105,10 +154,13 @@
                 <option value="{{ h.id }}" {{ 'selected' if patient.household_id == h.id }}>{{ h.household_no }} - {{ h.head_name }}</option>
               {% endfor %}
             </select>
+
             {% if is_clinical_user %}
               <label for="u_allergies">Known Allergies</label>
-              <input type="text" id="u_allergies" name="allergies" value="{{ patient.allergies or '' }}" maxlength="255" placeholder="Leave blank if none">
+              <input type="text" id="u_allergies" name="allergies" value="{{ patient.allergies or '' }}" maxlength="255" placeholder="List allergies (e.g. Penicillin) or type 'None' for NKA">
+              <span class="field-hint">Type "None" if confirmed No Known Allergies; leave blank only if Unknown.</span>
             {% endif %}
+
             <div class="grid-2">
               <div>
                 <label for="u_contact">Contact</label>
@@ -119,19 +171,19 @@
                 <input type="email" id="u_email" name="email" value="{{ patient.email or '' }}" maxlength="100" placeholder="name@gmail.com">
               </div>
             </div>
-            <button type="submit" class="btn-sm" style="width:100%;">Update Clinical Profile</button>
+            <button type="submit" class="btn-sm" style="width:100%;" data-loading-text="Updating Profile…">Update Profile</button>
           </form>
         </details>
       </div>
 
-      <div class="card">
-        <h3 style="margin-top:0;">Record Walk-In Clinical Visit</h3>
+      <div class="card no-print">
+        <h3>Record Walk-In Clinical Visit</h3>
         {% if not is_clinical_user %}
-          <div style="background:#eef6f4; color:#2b4c42; border-left:4px solid #1b7a65; padding:10px 14px; border-radius:8px; font-size:13px;">
+          <div style="background:#eef6f4; color:#24443b; border-left:4px solid #1b7a65; padding:12px 14px; border-radius:8px; font-size:13.5px;">
             <strong>Clinical Provider Only:</strong> Recording vital signs, diagnoses, and treatments requires a <strong>Nurse</strong> or <strong>Admin</strong> account.
           </div>
         {% elif patient.verification_status != 'Verified' %}
-          <div style="background:#fff3cd; color:#856404; border-left:4px solid #f0ad4e; padding:10px 14px; border-radius:8px; font-size:13px;">
+          <div style="background:#fff3cd; color:#7a5600; border-left:4px solid #d99b1e; padding:12px 14px; border-radius:8px; font-size:13.5px;">
             Visits can only be recorded for <strong>Verified</strong> patients. Current status: <strong>{{ patient.verification_status }}</strong>.
             Approve and verify this resident above before logging clinical visits.
           </div>
@@ -188,55 +240,59 @@
             </div>
           </div>
 
-          <button type="submit" style="width:100%;">Save Clinical Visit</button>
+          <button type="submit" style="width:100%;" data-loading-text="Saving Visit…">Save Clinical Visit</button>
         </form>
         {% endif %}
       </div>
     </div>
 
     <!-- Visit History -->
-    <div class="card" style="flex:2.2; min-width:360px;">
-      <h3 style="margin-top:0;">Clinical Visit History ({{ visits|length }})</h3>
-      <div style="overflow-x:auto;">
+    <div class="card" style="flex:2.1; min-width:340px;">
+      <h3>Clinical Visit History ({{ visits|length }})</h3>
+      <div class="table-wrap">
         <table>
-          <tr>
-            <th>Date &amp; Provider</th>
-            <th>Reason / Service</th>
-            <th>Vitals</th>
-            <th>Diagnosis &amp; Treatment</th>
-            <th>Disposition &amp; Follow-Up</th>
-          </tr>
+          <thead>
+            <tr>
+              <th>Date &amp; Provider</th>
+              <th>Reason / Service</th>
+              <th>Vitals</th>
+              <th>Diagnosis &amp; Treatment</th>
+              <th>Disposition &amp; Follow-Up</th>
+            </tr>
+          </thead>
+          <tbody>
           {% for v in visits %}
             <tr>
               <td style="white-space:nowrap;">
                 <strong>{{ v.visit_date }}</strong><br>
-                <small style="color:#555;">{{ v.attending_provider or 'Clinic Staff' }}</small>
+                <small style="color:#52615d;">{{ v.attending_provider or 'Clinic Staff' }}</small>
               </td>
               <td>{{ v.reason }}</td>
-              <td style="font-size:12.5px; white-space:nowrap;">
+              <td style="font-size:13px; white-space:nowrap;">
                 {% if v.bp %}<div>BP: <strong>{{ v.bp }}</strong></div>{% endif %}
                 {% if v.temperature %}<div>Temp: <strong>{{ v.temperature }} °C</strong></div>{% endif %}
                 {% if v.weight_kg %}<div>Wt: <strong>{{ v.weight_kg }} kg</strong></div>{% endif %}
-                {% if not (v.bp or v.temperature or v.weight_kg) %}<span style="color:#999;">—</span>{% endif %}
+                {% if not (v.bp or v.temperature or v.weight_kg) %}<span style="color:#777;">Not recorded</span>{% endif %}
               </td>
-              <td style="font-size:13px;">
+              <td style="font-size:13.5px;">
                 {% if v.diagnosis %}<div><strong>Dx:</strong> {{ v.diagnosis }}</div>{% endif %}
                 {% if v.treatment %}<div><strong>Tx:</strong> {{ v.treatment }}</div>{% endif %}
-                {% if not (v.diagnosis or v.treatment) %}<span style="color:#999;">—</span>{% endif %}
+                {% if not (v.diagnosis or v.treatment) %}<span style="color:#777;">—</span>{% endif %}
               </td>
-              <td style="font-size:12.5px;">
+              <td style="font-size:13px;">
                 {% set disp = v.disposition or 'Treated & Discharged' %}
                 <span class="badge {{ 'badge-red' if 'Referred' in disp else ('badge-amber' if 'Follow' in disp else 'badge-green') }}">
                   {{ disp }}
                 </span>
                 {% if v.follow_up_date %}
-                  <div style="margin-top:4px; color:#1b7a65;"><strong>Follow-Up:</strong> {{ v.follow_up_date }}</div>
+                  <div style="margin-top:5px; color:#1b7a65;"><strong>Follow-Up:</strong> {{ v.follow_up_date }}</div>
                 {% endif %}
               </td>
             </tr>
           {% else %}
-            <tr><td colspan="5" style="text-align:center; color:#666; padding:18px;">No visits recorded yet.</td></tr>
+            <tr><td colspan="5" style="text-align:center; color:#52615d; padding:20px;">No clinical visits recorded yet.</td></tr>
           {% endfor %}
+          </tbody>
         </table>
       </div>
     </div>

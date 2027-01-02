@@ -4,196 +4,32 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Barangay Bayog Health Center</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0; font-family: 'Poppins', 'Segoe UI', Arial, sans-serif;
-      background: #f4f7f6; color: #222; display: flex; min-height: 100vh;
-    }
-
-    /* Sidebar */
-    .sidebar {
-      width: 248px; background: #123d32; color: #fff; display: flex;
-      flex-direction: column; flex-shrink: 0; padding: 20px 14px;
-    }
-    .brand {
-      display: flex; align-items: center; gap: 10px; padding: 4px 8px 20px;
-      border-bottom: 1px solid rgba(255,255,255,0.12); margin-bottom: 16px;
-    }
-    .brand img { width: 38px; height: 38px; object-fit: contain; background: #fff; border-radius: 50%; padding: 2px; }
-    .brand span { font-size: 13px; font-weight: 600; line-height: 1.3; }
-    .nav { display: flex; flex-direction: column; flex: 1; }
-    .nav a {
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      color: #cfe6df; text-decoration: none; padding: 10px 14px;
-      border-radius: 8px; font-size: 14px; margin-bottom: 4px; transition: 0.15s;
-    }
-    .nav a:hover, .nav a.active { background: #1b7a65; color: #fff; font-weight: 500; }
-    .nav .logout { margin-top: auto; color: #ffb3b3; }
-    .nav .logout:hover { background: #a83232; color: #fff; }
-    .nav-pill {
-      background: #f0ad4e; color: #2b1d00; font-size: 11px; font-weight: 700;
-      padding: 2px 7px; border-radius: 999px; line-height: 1.3;
-    }
-
-    /* Main Content */
-    .main { flex: 1; padding: 28px 34px; overflow-x: auto; min-width: 0; }
-    .topbar {
-      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
-      font-size: 13px; color: #666; margin-bottom: 16px;
-    }
-    .topbar-links { display: flex; gap: 12px; align-items: center; }
-    .topbar-links a { color: #1b7a65; text-decoration: none; font-weight: 500; }
-    .topbar-links a:hover { text-decoration: underline; }
-
-    /* Shared UI */
-    .card {
-      background: #fff; padding: 20px; border-radius: 12px;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.06); margin-bottom: 20px;
-    }
-    .stats {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 16px;
-    }
-    .stat {
-      background: #fff; padding: 18px; border-radius: 12px; text-align: center;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.06); font-size: 13px; color: #666;
-      text-decoration: none; display: block; transition: transform 0.12s, box-shadow 0.12s;
-    }
-    a.stat:hover { transform: translateY(-2px); box-shadow: 0 4px 14px rgba(0,0,0,0.10); }
-    .stat .num { font-size: 30px; font-weight: 600; color: #1b7a65; margin-bottom: 4px; }
-    .stat.stat-warn { border-top: 4px solid #f0ad4e; }
-    .stat.stat-warn .num { color: #b76e00; }
-    .stat.stat-done { border-top: 4px solid #1b7a65; }
-
-    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13.5px; }
-    th, td { border-bottom: 1px solid #e6ecea; padding: 10px 11px; text-align: left; vertical-align: middle; }
-    th { background: #eef3f2; color: #123d32; font-weight: 600; }
-
-    label { display: block; font-size: 13px; font-weight: 500; color: #333; margin-top: 4px; }
-    input, select, textarea {
-      width: 100%; padding: 9px 12px; border: 1px solid #cfd8d5; border-radius: 8px;
-      font-family: inherit; font-size: 14px; margin-top: 4px; margin-bottom: 12px;
-      background: #fff; color: #222;
-    }
-    input[type="checkbox"] { width: auto; margin: 0; }
-    button, .btn {
-      background: #1b7a65; color: #fff; border: 0; padding: 9px 15px; border-radius: 8px;
-      font-family: inherit; font-size: 13.5px; font-weight: 500; cursor: pointer;
-      text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    }
-    button:hover, .btn:hover { background: #145e4e; }
-    .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 6px; }
-    .btn-red { background: #d9534f; }
-    .btn-red:hover { background: #b52b27; }
-    .btn-amber { background: #d9822b; }
-    .btn-amber:hover { background: #b5661a; }
-    .btn-blue { background: #1f6fb2; }
-    .btn-blue:hover { background: #16568c; }
-    .btn-gray { background: #6c757d; }
-    .btn-gray:hover { background: #545b62; }
-    .btn-outline {
-      background: #fff; color: #1b7a65; border: 1.5px solid #1b7a65;
-    }
-    .btn-outline:hover { background: #eef7f5; color: #123d32; }
-
-    /* Badges */
-    .badge {
-      display: inline-block; padding: 3px 9px; border-radius: 999px;
-      font-size: 11.5px; font-weight: 600; white-space: nowrap;
-    }
-    .badge-green { background: #d8f3e5; color: #115c3c; }
-    .badge-amber { background: #fff3cd; color: #856404; }
-    .badge-red { background: #fde2e2; color: #9b1c1c; }
-    .badge-blue { background: #dceefb; color: #164e87; }
-    .badge-purple { background: #ede3fb; color: #5b2c91; }
-    .badge-gray { background: #e9ecef; color: #495057; }
-
-    .allergy-tag {
-      display: inline-block; background: #dc3545; color: #fff;
-      font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px;
-    }
-    .allergy-banner {
-      background: #fff0f0; border: 1.5px solid #dc3545; border-left: 6px solid #dc3545;
-      color: #841923; padding: 14px 18px; border-radius: 10px; margin-bottom: 18px;
-      font-size: 14px;
-    }
-
-    /* Filter Tabs */
-    .tab-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
-    .tab-pill {
-      padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 500;
-      text-decoration: none; background: #eef3f2; color: #123d32; border: 1px solid #d5e2df;
-    }
-    .tab-pill:hover { background: #dceae6; }
-    .tab-pill.active { background: #1b7a65; color: #fff; border-color: #1b7a65; }
-    .tab-pill .cnt {
-      display: inline-block; margin-left: 5px; padding: 1px 6px; border-radius: 999px;
-      font-size: 11px; font-weight: 700; background: rgba(0,0,0,0.12);
-    }
-
-    /* Alerts */
-    .msg {
-      background: #d4edda; color: #155724; padding: 11px 15px; border-radius: 8px;
-      margin-bottom: 16px; font-size: 14px; border-left: 4px solid #1b7a65;
-    }
-    .error {
-      background: #f8d7da; color: #721c24; padding: 11px 15px; border-radius: 8px;
-      margin-bottom: 16px; font-size: 14px; border-left: 4px solid #dc3545;
-    }
-
-    /* Modal */
-    .modal-backdrop {
-      display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.52);
-      z-index: 999; align-items: center; justify-content: center; padding: 18px;
-    }
-    .modal-backdrop.open { display: flex; }
-    .modal-box {
-      background: #fff; width: 100%; max-width: 580px; max-height: 92vh; overflow-y: auto;
-      border-radius: 14px; padding: 24px; box-shadow: 0 18px 45px rgba(0,0,0,0.28);
-    }
-    .modal-header {
-      display: flex; justify-content: space-between; align-items: center;
-      border-bottom: 1px solid #e6ecea; padding-bottom: 10px; margin-bottom: 14px;
-    }
-    .modal-header h3 { margin: 0; color: #123d32; }
-    .modal-close {
-      background: #eef3f2; color: #333; padding: 4px 10px; font-size: 16px; font-weight: 700;
-    }
-
-    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
-    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-    .filter-grid { display: grid; grid-template-columns: 2fr 1fr 1fr auto; gap: 10px; align-items: end; }
-
-    @media (max-width: 768px) {
-      body { flex-direction: column; }
-      .sidebar { width: 100%; }
-      .main { padding: 18px; }
-      .grid-2, .grid-3, .filter-grid { grid-template-columns: 1fr; }
-    }
-    @media print {
-      .sidebar, .topbar, .no-print { display: none !important; }
-      body { background: #fff; }
-      .main { padding: 0; }
-      .card, .stat { box-shadow: none; border: 1px solid #ccc; break-inside: avoid; }
-    }
-  </style>
+  <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <aside class="sidebar">
-    <div class="brand">
-      <img src="/static/images/logo.png" alt="Logo">
-      <span>Barangay Bayog<br>Health Center</span>
+    <div class="sidebar-top">
+      <div class="brand">
+        <img src="/static/images/logo.png" alt="Barangay Bayog Health Center logo">
+        <span>Barangay Bayog<br>Health Center</span>
+      </div>
+      <button type="button" class="menu-toggle" id="sidebarToggle" aria-expanded="false" aria-controls="sidebarNav">
+        Menu ☰
+      </button>
     </div>
-    <nav class="nav">
+
+    <nav class="nav" id="sidebarNav" aria-label="Main navigation">
       <a href="/dashboard" class="{{ 'active' if active_page == 'dashboard' }}">Dashboard</a>
-      <a href="/patients" class="{{ 'active' if active_page == 'patients' }}">
+      <a href="/patients" class="{{ 'active' if active_page == 'patients' and status_filter != 'Pending' }}">
         <span>Patients</span>
         {% if pending_count > 0 %}
           <span class="nav-pill" title="{{ pending_count }} pending verification">{{ pending_count }}</span>
         {% endif %}
       </a>
-      <a href="/patients/pending" style="font-size:13px; padding-left:22px; opacity:0.92;">
+      <a href="/patients/pending" class="nav-sub {{ 'active' if active_page == 'patients' and status_filter == 'Pending' }}">
         <span>Pending Verifications</span>
         {% if pending_count > 0 %}
           <span class="nav-pill">{{ pending_count }}</span>
@@ -226,7 +62,7 @@
 
     {% if flashes %}
       {% for f in flashes %}
-        <div class="{{ 'error' if f.category == 'error' else 'msg' }}">{{ f.message }}</div>
+        <div class="{{ 'error' if f.category == 'error' else 'msg' }}" role="alert">{{ f.message }}</div>
       {% endfor %}
     {% endif %}
 
@@ -234,19 +70,38 @@
   </main>
 
   <script>
-    document.addEventListener("submit", function (e) {
-      var form = e.target;
-      if (!form || (form.method || "").toUpperCase() !== "POST") return;
-      if (e.defaultPrevented) return;
-      if (form.dataset.submitting === "1") {
-        e.preventDefault();
-        return;
+    (function () {
+      var toggle = document.getElementById("sidebarToggle");
+      var nav = document.getElementById("sidebarNav");
+      if (toggle && nav) {
+        toggle.addEventListener("click", function () {
+          var isOpen = nav.classList.toggle("open");
+          toggle.setAttribute("aria-expanded", isOpen ? "true" : "false");
+          toggle.textContent = isOpen ? "Close ✕" : "Menu ☰";
+        });
       }
-      form.dataset.submitting = "1";
-      form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach(function (btn) {
-        btn.disabled = true;
+
+      document.addEventListener("submit", function (e) {
+        var form = e.target;
+        if (!form || (form.method || "").toUpperCase() !== "POST") return;
+        if (e.defaultPrevented) return;
+        if (form.dataset.submitting === "1") {
+          e.preventDefault();
+          return;
+        }
+        form.dataset.submitting = "1";
+        var submitter = e.submitter || form.querySelector('button[type="submit"], input[type="submit"]');
+        form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach(function (btn) {
+          btn.disabled = true;
+          btn.classList.add("is-loading");
+          if (btn === submitter && btn.tagName === "BUTTON") {
+            var loadText = btn.getAttribute("data-loading-text") || "Processing…";
+            btn.setAttribute("data-orig-text", btn.textContent);
+            btn.textContent = loadText;
+          }
+        });
       });
-    });
+    })();
   </script>
 </body>
 </html>

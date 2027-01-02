@@ -126,10 +126,15 @@
           <tr>
             <td>
               <strong>{{ r.full_name }}</strong>
-              <div style="margin-top:4px; display:flex; gap:5px; flex-wrap:wrap;">
+              <div style="margin-top:5px; display:flex; gap:5px; flex-wrap:wrap;">
                 <span class="badge {{ 'badge-purple' if r.priority_group != 'General' else 'badge-gray' }}">{{ r.priority_group or 'General' }}</span>
-                {% if r.allergies %}
-                  <span class="allergy-tag" title="Allergies: {{ r.allergies }}">Allergy: {{ r.allergies }}</span>
+                {% set pa_state = r.allergies|allergy_state %}
+                {% if pa_state == 'documented' %}
+                  <span class="allergy-tag" title="Documented Allergies: {{ r.allergies }}">⚠ Allergy Alert: {{ r.allergies }}</span>
+                {% elif pa_state == 'nka' %}
+                  <span class="allergy-tag-nka" title="Documented No Known Allergies">✓ NKA</span>
+                {% else %}
+                  <span class="allergy-tag-unknown" title="Allergies not yet documented">⚠ Allergies: Unknown</span>
                 {% endif %}
                 {% if status_filter == 'Pending' and r.preferred_service %}
                   <span class="badge badge-blue" title="Auto-queued on approval">Requested: {{ r.preferred_service }}</span>

@@ -127,13 +127,11 @@ app = FastAPI(
     title="Barangay Bayog Health Center System",
     description=(
         "Clinical, scheduling, resident verification, check-up queue, and notice management "
-        "system for Barangay Bayog Health Center."
+        "API for Barangay Bayog Health Center. Protected endpoints require an active staff "
+        "session or HTTP Basic authentication."
     ),
     version="2.1.0",
     lifespan=lifespan,
-    docs_url=None,
-    redoc_url=None,
-    openapi_url=None,
 )
 
 app.add_middleware(
@@ -143,7 +141,12 @@ app.add_middleware(
     https_only=False,
 )
 
-CACHEABLE_STATIC_PREFIXES = ("/static",)
+CACHEABLE_STATIC_PREFIXES = (
+    "/static",
+    "/docs",
+    "/redoc",
+    "/openapi.json",
+)
 
 
 @app.middleware("http")
@@ -358,11 +361,36 @@ def age_label(v: Any) -> str:
     return f"{age} yr{'s' if age != 1 else ''} old"
 
 
+_NKA_VALUES = {
+    "none",
+    "nka",
+    "nkda",
+    "no known allergies",
+    "no known allergy",
+    "no allergies",
+    "no allergy",
+    "wala",
+    "n/a",
+    "na",
+}
+
+
+def allergy_state(v: Any) -> str:
+    """Return 'documented', 'nka', or 'unknown' so blank allergy fields never look like NKA."""
+    s = str(v or "").strip()
+    if not s:
+        return "unknown"
+    if re.sub(r"[\s.]+", " ", s.lower()).strip() in _NKA_VALUES:
+        return "nka"
+    return "documented"
+
+
 templates.env.filters["t12"] = t12
 templates.env.filters["hhmm"] = hhmm
 templates.env.filters["longdate"] = longdate
 templates.env.filters["calc_age"] = calc_age
 templates.env.filters["age_label"] = age_label
+templates.env.filters["allergy_state"] = allergy_state
 
 
 def clean_name(name: str) -> str:
